@@ -1,10 +1,131 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 
-const STORAGE_KEY = "barber_studio_rodriguez_v10";
+const STORAGE_KEY = "barber_studio_rodriguez_v11";
 const DEFAULT_PIN = "1234";
 const SESSION_DURATION_MS = 15 * 60 * 1000;
 const CUT_TTL_MS = 24 * 60 * 60 * 1000;
-const TARGET_RIGHT_TURNS_DEG = 3 * 360; // 3 círculos completos hacia la derecha (1080°)
+const TARGET_RIGHT_TURNS_DEG = 3 * 360;
+
+// Configura estas variables en Vercel o reemplaza los strings si pruebas directo
+const SUPABASE_URL =
+  (typeof import.meta !== "undefined" && import.meta.env?.VITE_SUPABASE_URL) ||
+  "";
+const SUPABASE_ANON_KEY =
+  (typeof import.meta !== "undefined" &&
+    (import.meta.env?.VITE_SUPABASE_ANON_KEY ||
+      import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY)) ||
+  "";
+
+const cloudEnabled = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+
+async function sbRequest(path, { method = "GET", body } = {}) {
+  if (!cloudEnabled) return null;
+  const base = SUPABASE_URL.replace(/\/+$/, "");
+  const res = await fetch(`${base}/rest/v1/${path}`, {
+    method,
+    headers: {
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+      "Content-Type": "application/json",
+      Prefer: "resolution=merge-duplicates,return=representation",
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    throw new Error(`Supabase HTTP ${res.status}`);
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
+const mapClientToDb = (c) => {
+  const cleanName = String(c.name || "").trim();
+  const id =
+    c.id ||
+    `cli_${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "_") || "anon"}`;
+  return {
+    id,
+    name: cleanName,
+    phone: String(c.phone || "").trim(),
+    email: String(c.email || "").trim(),
+    total_spent_usd: Number(c.totalSpentUSD || 0),
+    visits: Array.isArray(c.visits) ? c.visits : [],
+    updated_at: new Date().toISOString(),
+  };
+};
+
+const mapClientFromDb = (row) => ({
+  id: row.id,
+  name: row.name || "",
+  phone: row.phone || "",
+  email: row.email || "",
+  totalSpentUSD: Number(row.total_spent_usd || 0),
+  visits: Array.isArray(row.visits) ? row.visits : [],
+});
+
+const mapApptToDb = (a) => ({
+  id: a.id,
+  client_name: a.clientName || "",
+  phone: a.phone || "",
+  email: a.email || "",
+  service_id: a.serviceId || "",
+  service_name: a.serviceName || "",
+  model_style: a.modelStyle || "",
+  price_usd: Number(a.priceUSD || 0),
+  date: a.date || "",
+  time: a.time || "",
+  note: a.note || "",
+  payment_channel: a.paymentChannel || "",
+  reference: a.reference || "",
+  cedula: a.cedula || "",
+  has_receipt: Boolean(a.hasReceipt),
+  status: a.status || "por_confirmar",
+});
+
+const mapApptFromDb = (row) => ({
+  id: row.id,
+  clientName: row.client_name || "",
+  phone: row.phone || "",
+  email: row.email || "",
+  serviceId: row.service_id || "",
+  serviceName: row.service_name || "",
+  modelStyle: row.model_style || "",
+  priceUSD: Number(row.price_usd || 0),
+  date: row.date || "",
+  time: row.time || "",
+  note: row.note || "",
+  paymentChannel: row.payment_channel || "",
+  reference: row.reference || "",
+  cedula: row.cedula || "",
+  hasReceipt: Boolean(row.has_receipt),
+  status: row.status || "por_confirmar",
+});
+
+const mapFiadoToDb = (f) => ({
+  id: f.id,
+  client_name: f.clientName || "",
+  total_usd: Number(f.totalUSD ?? f.amountUSD ?? 0),
+  remaining_usd: Number(f.remainingUSD ?? f.amountUSD ?? f.totalUSD ?? 0),
+  note: f.note || "",
+  date: f.date || "",
+  paid: Boolean(f.paid),
+  paid_at: f.paidAt || "",
+  status: f.status || "pendiente",
+  movements: Array.isArray(f.movements) ? f.movements : [],
+});
+
+const mapFiadoFromDb = (row) => ({
+  id: row.id,
+  clientName: row.client_name || "",
+  totalUSD: Number(row.total_usd || 0),
+  remainingUSD: Number(row.remaining_usd || 0),
+  note: row.note || "",
+  date: row.date || "",
+  paid: Boolean(row.paid),
+  paidAt: row.paid_at || "",
+  status: row.status || "pendiente",
+  movements: Array.isArray(row.movements) ? row.movements : [],
+});
 
 const INITIAL_SERVICES = [
   {
@@ -332,6 +453,10 @@ export default function App() {
     }
   });
 
+  const [cloudStatus, setCloudStatus] = useState(
+    cloudEnabled ? "Nube lista" : "Solo local (sin Supabase)"
+  );
+
   const appendLog = (prev, moduleName, actionText) => {
     const entry = {
       id: "log_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
@@ -342,23 +467,89 @@ export default function App() {
     return [entry, ...(prev.activityHistory || [])];
   };
 
+  const syncClientToCloud = useCallback(async (clientObj) => {
+    if (!cloudEnabled || !clientObj?.name) return;
+    try {
+      await sbRequest("barber_clients", {
+        method: "POST",
+        body: [mapClientToDb(clientObj)],
+      });
+      setCloudStatus("Sincronizado con nube");
+    } catch {
+      setCloudStatus("Respaldo local activo");
+    }
+  }, []);
+
+  const syncApptToCloud = useCallback(async (apptObj) => {
+    if (!cloudEnabled || !apptObj?.id) return;
+    try {
+      await sbRequest("barber_appointments", {
+        method: "POST",
+        body: [mapApptToDb(apptObj)],
+      });
+      setCloudStatus("Sincronizado con nube");
+    } catch {
+      setCloudStatus("Respaldo local activo");
+    }
+  }, []);
+
+  const syncFiadoToCloud = useCallback(async (fiadoObj) => {
+    if (!cloudEnabled || !fiadoObj?.id) return;
+    try {
+      await sbRequest("barber_fiados", {
+        method: "POST",
+        body: [mapFiadoToDb(fiadoObj)],
+      });
+      setCloudStatus("Sincronizado con nube");
+    } catch {
+      setCloudStatus("Respaldo local activo");
+    }
+  }, []);
+
+  const pullCloudData = useCallback(async () => {
+    if (!cloudEnabled) return;
+    try {
+      const [dbClients, dbAppts, dbFiados] = await Promise.all([
+        sbRequest("barber_clients?select=*&order=name.asc"),
+        sbRequest("barber_appointments?select=*&order=created_at.desc"),
+        sbRequest("barber_fiados?select=*&order=created_at.desc"),
+      ]);
+      setState((prev) => ({
+        ...prev,
+        clients: Array.isArray(dbClients)
+          ? dbClients.map(mapClientFromDb)
+          : prev.clients,
+        appointments: Array.isArray(dbAppts)
+          ? dbAppts.map(mapApptFromDb)
+          : prev.appointments,
+        fiados: Array.isArray(dbFiados)
+          ? dbFiados.map(mapFiadoFromDb)
+          : prev.fiados,
+      }));
+      setCloudStatus("Nube actualizada");
+    } catch {
+      setCloudStatus("Respaldo local activo");
+    }
+  }, []);
+
+  useEffect(() => {
+    pullCloudData();
+  }, [pullCloudData]);
+
   const [now, setNow] = useState(Date.now());
-  const [mode, setMode] = useState("cliente"); // 'cliente' | 'admin'
+  const [mode, setMode] = useState("cliente");
   const [navTab, setNavTab] = useState("resumen");
 
-  // Copos interactivos: toque explota, arrastre circular a la derecha (~3 vueltas) abre Santa
-  const [bursts, setBursts] = useState([]); // [{ key, x, y }]
-  const [dragState, setDragState] = useState(null); // { id, x, y, deg, turnsPct }
+  const [bursts, setBursts] = useState([]);
+  const [dragState, setDragState] = useState(null);
   const [showSanta, setShowSanta] = useState(false);
   const dragInfoRef = useRef(null);
 
-  // Admin PIN y pestañas superiores
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState("");
   const [adminTab, setAdminTab] = useState("resumen");
 
-  // Base de datos de clientes (solo en Admin)
   const [selectedClientKey, setSelectedClientKey] = useState("");
   const [clientSearch, setClientSearch] = useState("");
   const [newClientForm, setNewClientForm] = useState({
@@ -367,13 +558,11 @@ export default function App() {
     email: "",
   });
 
-  // Acceso / Sesión 15 min (con nombre, apellido y número de celular)
   const [authForm, setAuthForm] = useState({ name: "", phone: "", email: "" });
   const [generatedCode, setGeneratedCode] = useState("");
   const [codeInput, setCodeInput] = useState("");
   const [authNotice, setAuthNotice] = useState("");
 
-  // Calendario dinámico por mes/año y día del mes
   const todayObj = new Date(now);
   const [calYear, setCalYear] = useState(todayObj.getFullYear());
   const [calMonth, setCalMonth] = useState(todayObj.getMonth());
@@ -394,7 +583,6 @@ export default function App() {
     selectedDay
   ).padStart(2, "0")}`;
 
-  // Flujo paso a paso de cita + autopago
   const [bookingStep, setBookingStep] = useState(1);
   const [booking, setBooking] = useState({
     serviceId: INITIAL_SERVICES[0].id,
@@ -410,14 +598,11 @@ export default function App() {
   const [bookingMsg, setBookingMsg] = useState("");
   const [lastWhatsappUrl, setLastWhatsappUrl] = useState("");
 
-  // Carrito de productos
   const [cart, setCart] = useState({});
   const [orderMsg, setOrderMsg] = useState("");
 
-  // Reseñas
   const [newReview, setNewReview] = useState({ author: "", rating: 5, comment: "" });
 
-  // Formularios Admin
   const [bcvInput, setBcvInput] = useState(String(state.bcvRate));
   const [bcvSyncMsg, setBcvSyncMsg] = useState("");
   const [schedForm, setSchedForm] = useState(state.scheduleConfig);
@@ -463,7 +648,6 @@ export default function App() {
     } catch {}
   }, [state]);
 
-  // Intento automático de tasa BCV al iniciar
   useEffect(() => {
     let active = true;
     const fetchBcv = async () => {
@@ -496,7 +680,6 @@ export default function App() {
     };
   }, []);
 
-  // Reloj 1s: sesión 15 min + restablecimiento automático de cortes > 24h
   useEffect(() => {
     const timer = setInterval(() => {
       const current = Date.now();
@@ -591,7 +774,10 @@ export default function App() {
         info.prevAngle = angle;
       }
 
-      const turnsPct = Math.min(100, Math.round((info.rightDeg / TARGET_RIGHT_TURNS_DEG) * 100));
+      const turnsPct = Math.min(
+        100,
+        Math.round((info.rightDeg / TARGET_RIGHT_TURNS_DEG) * 100)
+      );
 
       setDragState({
         id: info.id,
@@ -687,6 +873,7 @@ export default function App() {
       if (!name) continue;
       const key = name.toLowerCase();
       const prev = byName.get(key) || {
+        id: c.id,
         key,
         name,
         phone: c.phone || "",
@@ -694,6 +881,7 @@ export default function App() {
         totalSpentUSD: 0,
         visits: [],
       };
+      prev.id = c.id || prev.id;
       prev.phone = c.phone || prev.phone;
       prev.email = c.email || prev.email;
       prev.totalSpentUSD = Math.max(
@@ -796,6 +984,7 @@ export default function App() {
     return [
       ...list,
       {
+        id: `cli_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         name: cleanName || `Cliente ${cleanPhone}`,
         phone: cleanPhone,
         email: cleanEmail,
@@ -846,16 +1035,23 @@ export default function App() {
       expiresAt: Date.now() + SESSION_DURATION_MS,
     };
 
-    setState((prev) => ({
-      ...prev,
-      clients: upsertClientRecord(prev.clients || [], session),
-      clientSession: session,
-      activityHistory: appendLog(
-        prev,
-        "Clientes",
-        `Cliente guardado en BD (${session.name} • ${session.phone}) — Sesión 15m`
-      ),
-    }));
+    setState((prev) => {
+      const nextClients = upsertClientRecord(prev.clients || [], session);
+      const savedClient = nextClients.find(
+        (c) => c.name.toLowerCase() === cleanName.toLowerCase()
+      );
+      if (savedClient) syncClientToCloud(savedClient);
+      return {
+        ...prev,
+        clients: nextClients,
+        clientSession: session,
+        activityHistory: appendLog(
+          prev,
+          "Clientes",
+          `Cliente guardado (${session.name} • ${session.phone}) — Sesión 15m`
+        ),
+      };
+    });
     setAuthNotice("");
     setNavTab("resumen");
   };
@@ -884,6 +1080,12 @@ export default function App() {
       state.appointments
         .filter((a) => a.status === "completada" || a.status === "por_confirmar")
         .reduce((sum, a) => sum + Number(a.priceUSD || 0), 0),
+    [state.appointments]
+  );
+
+  const pendingConfirmCount = useMemo(
+    () =>
+      state.appointments.filter((a) => a.status === "por_confirmar").length,
     [state.appointments]
   );
 
@@ -948,7 +1150,11 @@ export default function App() {
       `Método: ${booking.paymentChannel}`,
       `Referencia: ${booking.reference.trim()}`,
       `Cédula: ${booking.cedula.trim()}`,
-      `Captura: ${booking.receiptImg ? "Adjunta en app (" + (booking.receiptName || "comprobante") + ")" : "Pendiente por enviar/revisar"}`,
+      `Captura: ${
+        booking.receiptImg
+          ? "Adjunta en app (" + (booking.receiptName || "comprobante") + ")"
+          : "Pendiente por enviar/revisar"
+      }`,
       booking.note.trim() ? `Nota: ${booking.note.trim()}` : "",
       "Por favor verifica referencia, cédula y captura para confirmar la cita en la página.",
     ]
@@ -957,20 +1163,28 @@ export default function App() {
 
     const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(waText)}`;
 
-    setState((prev) => ({
-      ...prev,
-      clients: upsertClientRecord(prev.clients || [], {
+    setState((prev) => {
+      const nextClients = upsertClientRecord(prev.clients || [], {
         name: activeSession.name,
         phone: activeSession.phone || "",
         email: activeSession.email || "",
-      }),
-      appointments: [newAppt, ...prev.appointments],
-      activityHistory: appendLog(
-        prev,
-        "Autopago",
-        `Autopago enviado por ${activeSession.name} • Ref ${booking.reference.trim()} • ${selectedDateStr} ${booking.time}`
-      ),
-    }));
+      });
+      const savedClient = nextClients.find(
+        (c) => c.name.toLowerCase() === activeSession.name.toLowerCase()
+      );
+      if (savedClient) syncClientToCloud(savedClient);
+      syncApptToCloud(newAppt);
+      return {
+        ...prev,
+        clients: nextClients,
+        appointments: [newAppt, ...prev.appointments],
+        activityHistory: appendLog(
+          prev,
+          "Autopago",
+          `Autopago enviado por ${activeSession.name} • Ref ${booking.reference.trim()} • ${selectedDateStr} ${booking.time}`
+        ),
+      };
+    });
 
     setLastWhatsappUrl(waUrl);
     setBookingMsg(
@@ -1019,8 +1233,9 @@ export default function App() {
       const target = prev.appointments.find((a) => a.id === id);
       if (!target) return prev;
 
+      const updatedAppt = { ...target, status: nextStatus };
       const updatedAppointments = prev.appointments.map((a) =>
-        a.id === id ? { ...a, status: nextStatus } : a
+        a.id === id ? updatedAppt : a
       );
 
       let updatedClients = upsertClientRecord([...(prev.clients || [])], {
@@ -1029,6 +1244,8 @@ export default function App() {
         email: target.email || "",
       });
       let updatedFiados = [...prev.fiados];
+      let touchedClient = null;
+      let createdFiado = null;
 
       const ensureClient = (name, phone, email) => {
         updatedClients = upsertClientRecord(updatedClients, {
@@ -1064,12 +1281,20 @@ export default function App() {
             ...(c.visits || []),
           ],
         };
+        touchedClient = updatedClients[idx];
+      } else {
+        const idx = ensureClient(
+          target.clientName,
+          target.phone,
+          target.email
+        );
+        touchedClient = updatedClients[idx];
       }
 
       if (nextStatus === "fiado" && target.status !== "fiado") {
         ensureClient(target.clientName, target.phone, target.email);
         const amt = Number(target.priceUSD || 0);
-        updatedFiados.unshift({
+        createdFiado = {
           id: "f_" + Date.now(),
           clientName: target.clientName,
           totalUSD: amt,
@@ -1086,8 +1311,13 @@ export default function App() {
               note: `Cita ${target.serviceName}`,
             },
           ],
-        });
+        };
+        updatedFiados.unshift(createdFiado);
       }
+
+      syncApptToCloud(updatedAppt);
+      if (touchedClient) syncClientToCloud(touchedClient);
+      if (createdFiado) syncFiadoToCloud(createdFiado);
 
       const nextBase = {
         ...prev,
@@ -1150,6 +1380,7 @@ export default function App() {
       }
 
       let appliedTotal = 0;
+      const changedFiados = [];
       const updatedFiados = (prev.fiados || []).map((f) => {
         if ((f.clientName || "").trim() !== clientName) return f;
         const currentRem = f.paid
@@ -1173,7 +1404,7 @@ export default function App() {
             (isNowPaid ? "Saldo liquidado" : "Abono registrado"),
         };
 
-        return {
+        const nextRecord = {
           ...f,
           remainingUSD: nextRem,
           paid: isNowPaid,
@@ -1181,9 +1412,12 @@ export default function App() {
           paidAt: isNowPaid ? new Date().toLocaleString("es-VE") : f.paidAt,
           movements: [mv, ...(f.movements || [])],
         };
+        changedFiados.push(nextRecord);
+        return nextRecord;
       });
 
       if (appliedTotal <= 0) return prev;
+      changedFiados.forEach((rec) => syncFiadoToCloud(rec));
 
       const nextBase = { ...prev, fiados: updatedFiados };
       return {
@@ -1498,7 +1732,6 @@ export default function App() {
         }
       `}</style>
 
-      {/* Copos detrás de las letras y tarjetas (z-10 < z-20) */}
       {showSnow &&
         SNOWFLAKES.map((flake) => {
           const isDragged = dragState?.id === flake.id;
@@ -1522,7 +1755,6 @@ export default function App() {
           );
         })}
 
-      {/* Copo arrastrado girando a la derecha */}
       {dragState && (
         <div
           style={{
@@ -1543,7 +1775,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Explosión al tocar un copo */}
       {bursts.map((b) => (
         <div
           key={b.key}
@@ -1554,10 +1785,8 @@ export default function App() {
         </div>
       ))}
 
-      {/* Santa grande al completar ~3 círculos hacia la derecha */}
       {showSanta && <SantaModal onClose={() => setShowSanta(false)} />}
 
-      {/* Cabecera Superior */}
       <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#090A0E]/92 backdrop-blur-xl">
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
@@ -1568,7 +1797,7 @@ export default function App() {
               </p>
               <p className="text-[10px] uppercase tracking-[0.18em] text-zinc-400 truncate">
                 BARBER STUDIO RODRIGUEZ • BCV Bs.{" "}
-                {Number(state.bcvRate).toFixed(2)}
+                {Number(state.bcvRate).toFixed(2)} • {cloudStatus}
               </p>
             </div>
           </div>
@@ -1620,7 +1849,9 @@ export default function App() {
                     key={key}
                     onClick={() => setAdminTab(key)}
                     className={`px-3.5 py-1.5 rounded-xl text-[11px] font-semibold tracking-wider shrink-0 transition ${
-                      active ? palette.activePill : "text-zinc-400 hover:text-zinc-200"
+                      active
+                        ? palette.activePill
+                        : "text-zinc-400 hover:text-zinc-200"
                     }`}
                   >
                     {label}
@@ -1678,6 +1909,7 @@ export default function App() {
                         if (next === (state.adminPin || DEFAULT_PIN)) {
                           setAdminUnlocked(true);
                           setPinInput("");
+                          pullCloudData();
                           setState((prev) => ({
                             ...prev,
                             activityHistory: appendLog(
@@ -1717,6 +1949,7 @@ export default function App() {
                       if (next === (state.adminPin || DEFAULT_PIN)) {
                         setAdminUnlocked(true);
                         setPinInput("");
+                        pullCloudData();
                       } else {
                         setPinError("PIN incorrecto");
                         setTimeout(() => setPinInput(""), 350);
@@ -1764,40 +1997,130 @@ export default function App() {
               )}
 
               {adminTab === "resumen" && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div className={`${panelCard} p-4`}>
-                    <p className="text-zinc-400">Generado</p>
-                    <p className="text-base font-bold text-white mt-1">
-                      ${completedUSD.toFixed(2)}
-                    </p>
-                    <p className="text-zinc-400">Bs. {toBs(completedUSD)}</p>
+                <div className="space-y-4 text-xs">
+                  <div className={`${panelCard} p-5 flex flex-wrap items-center justify-between gap-3`}>
+                    <div>
+                      <span className="text-[10px] uppercase tracking-[0.22em] text-zinc-400 font-semibold">
+                        CENTRO DE CONTROL • {cloudStatus.toUpperCase()}
+                      </span>
+                      <h2 className="text-2xl font-serif text-white">
+                        Resumen de la barbería
+                      </h2>
+                      <p className="text-zinc-400">
+                        Fecha activa: {selectedDateStr} • Tasa BCV: Bs.{" "}
+                        {Number(state.bcvRate).toFixed(2)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={pullCloudData}
+                      className={`px-3.5 py-2 rounded-xl font-bold ${palette.primaryBtn}`}
+                    >
+                      Actualizar Nube
+                    </button>
                   </div>
-                  <div className={`${panelCard} p-4`}>
-                    <p className="text-zinc-400">Fiados Pendientes</p>
-                    <p className={`text-base font-bold ${palette.accentText} mt-1`}>
-                      ${pendingFiadosUSD.toFixed(2)}
-                    </p>
-                    <p className="text-zinc-400">
-                      Bs. {toBs(pendingFiadosUSD)}
-                    </p>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className={`${panelCard} p-4`}>
+                      <p className="text-zinc-400">Generado</p>
+                      <p className="text-base font-bold text-white mt-1">
+                        ${completedUSD.toFixed(2)}
+                      </p>
+                      <p className="text-zinc-400">Bs. {toBs(completedUSD)}</p>
+                    </div>
+                    <div className={`${panelCard} p-4`}>
+                      <p className="text-zinc-400">Fiados Pendientes</p>
+                      <p className={`text-base font-bold ${palette.accentText} mt-1`}>
+                        ${pendingFiadosUSD.toFixed(2)}
+                      </p>
+                      <p className="text-zinc-400">
+                        Bs. {toBs(pendingFiadosUSD)}
+                      </p>
+                    </div>
+                    <div className={`${panelCard} p-4`}>
+                      <p className="text-zinc-400">Clientes (A–Z)</p>
+                      <p className="text-base font-bold text-white mt-1">
+                        {sortedClientsAZ.length}
+                      </p>
+                      <p className="text-zinc-400">
+                        {pendingConfirmCount} cita(s) por confirmar
+                      </p>
+                    </div>
+                    <div className={`${panelCard} p-4`}>
+                      <p className={palette.accentText}>Comisión ({commRate}%)</p>
+                      <p className={`text-base font-bold ${palette.accentText} mt-1`}>
+                        ${commissionDueUSD.toFixed(2)}
+                      </p>
+                      <p className="text-zinc-400">
+                        {isTodayCommissionSettled ? "Liberada hoy" : "Pendiente hoy"}
+                      </p>
+                    </div>
                   </div>
-                  <div className={`${panelCard} p-4`}>
-                    <p className="text-zinc-400">Clientes (A–Z)</p>
-                    <p className="text-base font-bold text-white mt-1">
-                      {sortedClientsAZ.length}
+
+                  <div className={`${panelCard} p-5 space-y-3`}>
+                    <p className="font-bold text-sm text-white">
+                      Accesos rápidos del barbero
                     </p>
-                    <p className="text-zinc-400">
-                      {clientsWithHistoryCount} con historial
-                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAdminTab("clientes")}
+                        className={`${subCard} p-3 text-left hover:border-amber-300/60`}
+                      >
+                        <p className="font-bold text-white">Clientes ({sortedClientsAZ.length})</p>
+                        <p className="text-zinc-400">Ver base A–Z</p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdminTab("agenda")}
+                        className={`${subCard} p-3 text-left hover:border-amber-300/60`}
+                      >
+                        <p className="font-bold text-white">Agenda ({state.appointments.length})</p>
+                        <p className="text-zinc-400">Turnos y pagos</p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdminTab("fiados")}
+                        className={`${subCard} p-3 text-left hover:border-amber-300/60`}
+                      >
+                        <p className="font-bold text-white">Fiados</p>
+                        <p className="text-zinc-400">Abonos y saldos</p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdminTab("catalogo")}
+                        className={`${subCard} p-3 text-left hover:border-amber-300/60`}
+                      >
+                        <p className="font-bold text-white">Catálogo</p>
+                        <p className="text-zinc-400">Corte del día y stock</p>
+                      </button>
+                    </div>
                   </div>
-                  <div className={`${panelCard} p-4`}>
-                    <p className={palette.accentText}>Comisión ({commRate}%)</p>
-                    <p className={`text-base font-bold ${palette.accentText} mt-1`}>
-                      ${commissionDueUSD.toFixed(2)}
-                    </p>
-                    <p className="text-zinc-400">
-                      {isTodayCommissionSettled ? "Liberada hoy" : "Pendiente hoy"}
-                    </p>
+
+                  <div className={`${panelCard} p-5 space-y-2.5`}>
+                    <div className="flex items-center justify-between">
+                      <p className="font-bold text-sm text-white">
+                        Últimas acciones registradas
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setAdminTab("historial")}
+                        className={`${palette.accentText} underline`}
+                      >
+                        Ver todo
+                      </button>
+                    </div>
+                    {(state.activityHistory || []).slice(0, 3).map((log) => (
+                      <div key={log.id} className={`${subCard} p-3`}>
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className={`font-semibold ${palette.accentText}`}>
+                            {log.module}
+                          </span>
+                          <span className="text-zinc-400">{log.timestamp}</span>
+                        </div>
+                        <p className="text-zinc-200 mt-0.5">{log.action}</p>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -1808,7 +2131,7 @@ export default function App() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <span className="text-[10px] uppercase tracking-[0.22em] text-zinc-400 font-semibold">
-                          SOLO ADMINISTRADOR • ORDEN A–Z
+                          SOLO ADMINISTRADOR • ORDEN A–Z • {cloudStatus.toUpperCase()}
                         </span>
                         <h2 className="text-2xl font-serif text-white">
                           Base de datos de clientes
@@ -1840,19 +2163,29 @@ export default function App() {
                         const cleanName = newClientForm.name.trim();
                         if (!cleanName) return;
                         const key = cleanName.toLowerCase();
-                        setState((prev) => ({
-                          ...prev,
-                          clients: upsertClientRecord(prev.clients || [], {
-                            name: cleanName,
-                            phone: newClientForm.phone.trim(),
-                            email: newClientForm.email.trim(),
-                          }),
-                          activityHistory: appendLog(
-                            prev,
-                            "Clientes",
-                            `Cliente registrado/actualizado en BD: ${cleanName}`
-                          ),
-                        }));
+                        setState((prev) => {
+                          const nextClients = upsertClientRecord(
+                            prev.clients || [],
+                            {
+                              name: cleanName,
+                              phone: newClientForm.phone.trim(),
+                              email: newClientForm.email.trim(),
+                            }
+                          );
+                          const saved = nextClients.find(
+                            (c) => c.name.toLowerCase() === key
+                          );
+                          if (saved) syncClientToCloud(saved);
+                          return {
+                            ...prev,
+                            clients: nextClients,
+                            activityHistory: appendLog(
+                              prev,
+                              "Clientes",
+                              `Cliente registrado/actualizado: ${cleanName}`
+                            ),
+                          };
+                        });
                         setSelectedClientKey(key);
                         setNewClientForm({ name: "", phone: "", email: "" });
                       }}
@@ -2331,31 +2664,29 @@ export default function App() {
                           if (!fiadoForm.clientName.trim() || isNaN(amt) || amt <= 0)
                             return;
                           const name = fiadoForm.clientName.trim();
+                          const created = {
+                            id: "f_" + Date.now(),
+                            clientName: name,
+                            totalUSD: amt,
+                            remainingUSD: amt,
+                            note: fiadoForm.note.trim() || "Fiado registrado",
+                            date: selectedDateStr,
+                            paid: false,
+                            status: "pendiente",
+                            movements: [
+                              {
+                                id: "mv_" + Date.now(),
+                                date: new Date().toLocaleString("es-VE"),
+                                type: "Cargo inicial",
+                                amountUSD: amt,
+                                note: fiadoForm.note.trim() || "Fiado registrado",
+                              },
+                            ],
+                          };
+                          syncFiadoToCloud(created);
                           setState((prev) => ({
                             ...prev,
-                            fiados: [
-                              {
-                                id: "f_" + Date.now(),
-                                clientName: name,
-                                totalUSD: amt,
-                                remainingUSD: amt,
-                                note: fiadoForm.note.trim() || "Fiado registrado",
-                                date: selectedDateStr,
-                                paid: false,
-                                status: "pendiente",
-                                movements: [
-                                  {
-                                    id: "mv_" + Date.now(),
-                                    date: new Date().toLocaleString("es-VE"),
-                                    type: "Cargo inicial",
-                                    amountUSD: amt,
-                                    note:
-                                      fiadoForm.note.trim() || "Fiado registrado",
-                                  },
-                                ],
-                              },
-                              ...prev.fiados,
-                            ],
+                            fiados: [created, ...prev.fiados],
                             activityHistory: appendLog(
                               prev,
                               "Fiados",
