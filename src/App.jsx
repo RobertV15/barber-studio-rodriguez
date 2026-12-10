@@ -1,10 +1,9 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 
-const STORAGE_KEY = "barber_studio_rodriguez_v9";
+const STORAGE_KEY = "barber_studio_rodriguez_v7";
 const DEFAULT_PIN = "1234";
 const SESSION_DURATION_MS = 15 * 60 * 1000;
 const CUT_TTL_MS = 24 * 60 * 60 * 1000;
-const THREE_TURNS_RAD = Math.PI * 6 * 0.85; // ~3 círculos hacia la derecha (horario)
 
 const INITIAL_SERVICES = [
   {
@@ -107,18 +106,18 @@ const COLOR_PALETTES = {
 };
 
 const SNOWFLAKES = [
-  { id: 0, left: "5%", size: "15px", duration: "9.5s", delay: "0s", drift: "14px" },
-  { id: 1, left: "13%", size: "18px", duration: "12s", delay: "-3s", drift: "-18px" },
-  { id: 2, left: "21%", size: "14px", duration: "8.5s", delay: "-5s", drift: "12px" },
-  { id: 3, left: "29%", size: "17px", duration: "11s", delay: "-2s", drift: "-12px" },
-  { id: 4, left: "37%", size: "15px", duration: "10s", delay: "-6s", drift: "16px" },
-  { id: 5, left: "46%", size: "19px", duration: "13s", delay: "-4s", drift: "-15px" },
-  { id: 6, left: "54%", size: "14px", duration: "9s", delay: "-1s", drift: "10px" },
-  { id: 7, left: "62%", size: "17px", duration: "11.5s", delay: "-7s", drift: "-14px" },
-  { id: 8, left: "70%", size: "15px", duration: "9.8s", delay: "-2.5s", drift: "15px" },
-  { id: 9, left: "78%", size: "18px", duration: "12.5s", delay: "-5.5s", drift: "-16px" },
-  { id: 10, left: "86%", size: "14px", duration: "9.2s", delay: "-4.5s", drift: "12px" },
-  { id: 11, left: "93%", size: "16px", duration: "10.5s", delay: "-1.5s", drift: "-12px" },
+  { left: "4%", size: "12px", duration: "9s", delay: "0s", drift: "14px" },
+  { left: "11%", size: "16px", duration: "12s", delay: "-3s", drift: "-18px" },
+  { left: "19%", size: "10px", duration: "8s", delay: "-5s", drift: "12px" },
+  { left: "27%", size: "15px", duration: "11s", delay: "-2s", drift: "-12px" },
+  { left: "35%", size: "13px", duration: "10s", delay: "-6s", drift: "16px" },
+  { left: "43%", size: "17px", duration: "13s", delay: "-4s", drift: "-15px" },
+  { left: "52%", size: "11px", duration: "8.5s", delay: "-1s", drift: "10px" },
+  { left: "60%", size: "15px", duration: "11.5s", delay: "-7s", drift: "-14px" },
+  { left: "68%", size: "12px", duration: "9.5s", delay: "-2.5s", drift: "15px" },
+  { left: "76%", size: "16px", duration: "12.5s", delay: "-5.5s", drift: "-16px" },
+  { left: "84%", size: "11px", duration: "9s", delay: "-4.5s", drift: "12px" },
+  { left: "92%", size: "14px", duration: "10.5s", delay: "-1.5s", drift: "-12px" },
 ];
 
 const getDayKey = (ts = Date.now()) => {
@@ -127,8 +126,6 @@ const getDayKey = (ts = Date.now()) => {
     d.getDate()
   ).padStart(2, "0")}`;
 };
-
-const normalizePhoneDigits = (phone = "") => String(phone).replace(/\D/g, "");
 
 const defaultState = {
   bcvRate: 50,
@@ -255,71 +252,6 @@ function SantaHat({ className = "w-5 h-4" }) {
   );
 }
 
-function SantaGreetingModal({ onClose }) {
-  return (
-    <div
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-4"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-md rounded-3xl border border-amber-300/45 bg-gradient-to-b from-[#1D1216] via-[#121C17] to-[#0B0E11] p-6 text-center shadow-2xl space-y-4"
-      >
-        <div className="mx-auto w-32 h-32 rounded-full bg-rose-500/15 border border-amber-300/35 flex items-center justify-center shadow-lg">
-          <svg
-            viewBox="0 0 120 120"
-            className="w-28 h-28"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            {/* Gorro */}
-            <path
-              d="M24 52C28 22 58 12 84 24C92 28 96 35 98 43L84 47C80 37 72 31 60 31C46 31 38 39 36 52H24Z"
-              fill="#EF4444"
-            />
-            <circle cx="99" cy="44" r="8" fill="#FFFFFF" />
-            <rect x="22" y="48" width="68" height="13" rx="6.5" fill="#FFFFFF" />
-            {/* Cara */}
-            <circle cx="56" cy="70" r="18" fill="#FDBA74" />
-            <circle cx="50" cy="67" r="2.3" fill="#18181B" />
-            <circle cx="62" cy="67" r="2.3" fill="#18181B" />
-            <circle cx="56" cy="72" r="4" fill="#FB7185" />
-            {/* Barba */}
-            <path
-              d="M36 72C36 90 45 101 56 101C67 101 76 90 76 72C71 77 64 79 56 79C48 79 41 77 36 72Z"
-              fill="#FFFFFF"
-            />
-          </svg>
-        </div>
-
-        <div className="space-y-1.5">
-          <span className="inline-block text-[11px] uppercase tracking-[0.22em] px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 font-semibold">
-            3 GIROS A LA DERECHA • SORPRESA NAVIDEÑA ❄
-          </span>
-          <h2 className="text-3xl font-serif text-amber-300">
-            ¡Feliz Navidad! 🎄🎅
-          </h2>
-          <p className="text-base font-bold text-white">
-            De parte de Studio Barbers
-          </p>
-          <p className="text-xs text-zinc-300">
-            Que estas fiestas estén llenas de paz, buenos cortes y prosperidad
-            para ti y toda tu familia.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={onClose}
-          className="w-full py-3 rounded-2xl font-extrabold text-xs bg-gradient-to-r from-rose-500 via-amber-300 to-emerald-400 text-zinc-950 shadow-lg"
-        >
-          Gracias • Continuar
-        </button>
-      </div>
-    </div>
-  );
-}
-
 export default function App() {
   const [state, setState] = useState(() => {
     try {
@@ -355,28 +287,13 @@ export default function App() {
   const [mode, setMode] = useState("cliente"); // 'cliente' | 'admin'
   const [navTab, setNavTab] = useState("resumen");
 
-  // Copos interactivos: explosión al tocar + giro de 3 círculos a la derecha -> Santa
-  const [explodedFlakes, setExplodedFlakes] = useState({}); // { [id]: { x, y } }
-  const [draggedFlake, setDraggedFlake] = useState(null); // { id, x, y, angleDeg, progressTurns }
-  const [showSantaModal, setShowSantaModal] = useState(false);
-  const dragRef = useRef(null);
-
   // Admin PIN y pestañas superiores
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState("");
   const [adminTab, setAdminTab] = useState("resumen");
 
-  // Base de datos de clientes (solo en Admin)
-  const [selectedClientKey, setSelectedClientKey] = useState("");
-  const [clientSearch, setClientSearch] = useState("");
-  const [newClientForm, setNewClientForm] = useState({
-    name: "",
-    phone: "",
-    email: "",
-  });
-
-  // Acceso / Sesión 15 min (con nombre, apellido y número de celular)
+  // Acceso / Sesión 15 min
   const [authForm, setAuthForm] = useState({ name: "", phone: "", email: "" });
   const [generatedCode, setGeneratedCode] = useState("");
   const [codeInput, setCodeInput] = useState("");
@@ -524,7 +441,7 @@ export default function App() {
           setCodeInput("");
           setGeneratedCode("");
           setAuthNotice(
-            "Tu sesión de 15 minutos expiró. Ingresa de nuevo con tu nombre, apellido y celular."
+            "Tu sesión de 15 minutos expiró. Ingresa de nuevo con tus datos y código."
           );
           nextState = {
             ...nextState,
@@ -562,122 +479,6 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // Listeners globales de puntero para girar copo ~3 círculos a la derecha
-  useEffect(() => {
-    const handlePointerMove = (e) => {
-      const info = dragRef.current;
-      if (!info) return;
-
-      const x = e.clientX;
-      const y = e.clientY;
-      const movedDist = Math.hypot(x - info.startX, y - info.startY);
-      if (movedDist > 7) {
-        info.hasDragged = true;
-      }
-
-      const dx = x - info.centerX;
-      const dy = y - info.centerY;
-      if (Math.hypot(dx, dy) > 10) {
-        const theta = Math.atan2(dy, dx);
-        if (info.lastTheta !== null) {
-          let delta = theta - info.lastTheta;
-          if (delta > Math.PI) delta -= Math.PI * 2;
-          if (delta < -Math.PI) delta += Math.PI * 2;
-          // Sentido horario en pantalla (y crece hacia abajo): delta > 0
-          if (delta > 0) {
-            info.clockwiseRad += delta;
-          } else {
-            info.clockwiseRad = Math.max(0, info.clockwiseRad + delta * 0.25);
-          }
-        }
-        info.lastTheta = theta;
-      }
-
-      const angleDeg = (info.clockwiseRad * 180) / Math.PI;
-      const progressTurns = Math.min(1, info.clockwiseRad / THREE_TURNS_RAD);
-
-      setDraggedFlake({
-        id: info.id,
-        x,
-        y,
-        angleDeg,
-        progressTurns,
-      });
-
-      if (info.clockwiseRad >= THREE_TURNS_RAD) {
-        const explodedId = info.id;
-        dragRef.current = null;
-        setDraggedFlake(null);
-        setExplodedFlakes((prev) => ({
-          ...prev,
-          [explodedId]: { x, y, ts: Date.now() },
-        }));
-        setShowSantaModal(true);
-      }
-    };
-
-    const handlePointerUp = (e) => {
-      const info = dragRef.current;
-      if (!info) return;
-      dragRef.current = null;
-      setDraggedFlake(null);
-
-      // Si solo tocó/clicó sin arrastrar en círculo: explotar copo
-      if (!info.hasDragged) {
-        const px = e.clientX || info.startX;
-        const py = e.clientY || info.startY;
-        setExplodedFlakes((prev) => ({
-          ...prev,
-          [info.id]: { x: px, y: py, ts: Date.now() },
-        }));
-        setTimeout(() => {
-          setExplodedFlakes((prev) => {
-            const copy = { ...prev };
-            delete copy[info.id];
-            return copy;
-          });
-        }, 700);
-      }
-    };
-
-    window.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerup", handlePointerUp);
-    window.addEventListener("pointercancel", handlePointerUp);
-    return () => {
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerup", handlePointerUp);
-      window.removeEventListener("pointercancel", handlePointerUp);
-    };
-  }, []);
-
-  const startFlakeInteraction = (e, flake) => {
-    e.stopPropagation();
-    const rect = e.currentTarget.getBoundingClientRect();
-    const centerX = rect.left + rect.width / 2;
-    const centerY = rect.top + rect.height / 2;
-    const clientX = e.clientX || centerX;
-    const clientY = e.clientY || centerY;
-
-    dragRef.current = {
-      id: flake.id,
-      startX: clientX,
-      startY: clientY,
-      centerX,
-      centerY,
-      lastTheta: Math.atan2(clientY - centerY, clientX - centerX),
-      clockwiseRad: 0,
-      hasDragged: false,
-    };
-
-    setDraggedFlake({
-      id: flake.id,
-      x: clientX,
-      y: clientY,
-      angleDeg: 0,
-      progressTurns: 0,
-    });
-  };
-
   const palette = COLOR_PALETTES[state.paletteId] || COLOR_PALETTES.navidad;
   const isChristmas = palette.id === "navidad";
   const showSnow = isChristmas && Boolean(state.snowEnabled);
@@ -703,197 +504,70 @@ export default function App() {
     [state.dailyCuts, now]
   );
 
-  // Base de datos de clientes ordenada A-Z y con historial consolidado
-  const sortedClientsAZ = useMemo(() => {
-    const raw = Array.isArray(state.clients) ? state.clients : [];
-    const byName = new Map();
-
-    for (const c of raw) {
-      const name = String(c.name || "").trim();
-      if (!name) continue;
-      const key = name.toLowerCase();
-      const prev = byName.get(key) || {
-        key,
-        name,
-        phone: c.phone || "",
-        email: c.email || "",
-        totalSpentUSD: 0,
-        visits: [],
-      };
-      prev.phone = c.phone || prev.phone;
-      prev.email = c.email || prev.email;
-      prev.totalSpentUSD = Math.max(
-        Number(prev.totalSpentUSD || 0),
-        Number(c.totalSpentUSD || 0)
-      );
-      if (Array.isArray(c.visits) && c.visits.length > 0) {
-        prev.visits = [...c.visits, ...prev.visits];
-      }
-      byName.set(key, prev);
-    }
-
-    for (const apt of state.appointments || []) {
-      const name = String(apt.clientName || "").trim();
-      if (!name) continue;
-      const key = name.toLowerCase();
-      const existing = byName.get(key);
-      if (!existing) {
-        byName.set(key, {
-          key,
-          name,
-          phone: apt.phone || "",
-          email: apt.email || "",
-          totalSpentUSD: apt.status === "completada" ? Number(apt.priceUSD || 0) : 0,
-          visits:
-            apt.status === "completada"
-              ? [
-                  {
-                    date: apt.date,
-                    service: apt.serviceName,
-                    amountUSD: apt.priceUSD,
-                    type: "Confirmado",
-                  },
-                ]
-              : [],
-        });
-      }
-    }
-
-    return Array.from(byName.values()).sort((a, b) =>
-      a.name.localeCompare(b.name, "es", { sensitivity: "base" })
-    );
-  }, [state.clients, state.appointments]);
-
-  const filteredClientsAZ = useMemo(() => {
-    const q = clientSearch.trim().toLowerCase();
-    if (!q) return sortedClientsAZ;
-    return sortedClientsAZ.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        String(c.phone || "").toLowerCase().includes(q) ||
-        String(c.email || "").toLowerCase().includes(q)
-    );
-  }, [sortedClientsAZ, clientSearch]);
-
-  const clientsWithHistoryCount = useMemo(
-    () =>
-      sortedClientsAZ.filter(
-        (c) => Array.isArray(c.visits) && c.visits.length > 0
-      ).length,
-    [sortedClientsAZ]
-  );
-
-  const activeClientRecord = useMemo(() => {
-    if (!selectedClientKey) return null;
-    return (
-      sortedClientsAZ.find((c) => c.key === selectedClientKey) || null
-    );
-  }, [sortedClientsAZ, selectedClientKey]);
-
   const toBs = (usd) =>
     (Number(usd || 0) * Number(state.bcvRate || 1)).toFixed(2);
 
-  const upsertClientRecord = (list, { name, phone, email }) => {
-    const cleanName = String(name || "").trim();
-    const cleanPhone = String(phone || "").trim();
-    const cleanEmail = String(email || "").trim();
-    const phoneDigits = normalizePhoneDigits(cleanPhone);
+  const isValidEmail = (email) =>
+    /^[^\s@]+@[^\s@]+\.(com|net|org|edu|ve|io|co|me)$/i.test(email.trim());
 
-    if (!cleanName && !phoneDigits) return list;
-
-    const idx = list.findIndex(
-      (c) =>
-        (cleanName &&
-          String(c.name || "").trim().toLowerCase() === cleanName.toLowerCase()) ||
-        (phoneDigits && normalizePhoneDigits(c.phone) === phoneDigits)
-    );
-
-    if (idx >= 0) {
-      const updated = [...list];
-      updated[idx] = {
-        ...updated[idx],
-        name: cleanName || updated[idx].name,
-        phone: cleanPhone || updated[idx].phone,
-        email: cleanEmail || updated[idx].email,
-      };
-      return updated;
-    }
-
-    return [
-      ...list,
-      {
-        name: cleanName || `Cliente ${cleanPhone}`,
-        phone: cleanPhone,
-        email: cleanEmail,
-        totalSpentUSD: 0,
-        visits: [],
-      },
-    ];
-  };
-
-  // Registro / envío de código con Nombre, Apellido y Número de Celular (correo opcional)
   const handleSendCode = (e) => {
     e.preventDefault();
     const cleanName = authForm.name.trim();
-    const cleanPhone = authForm.phone.trim();
-    const phoneDigits = normalizePhoneDigits(cleanPhone);
-
-    if (!cleanName || phoneDigits.length < 7) {
+    const cleanEmail = authForm.email.trim();
+    if (!cleanName || !cleanEmail) {
+      setAuthNotice("Escribe tu nombre y apellido y tu correo electrónico.");
+      return;
+    }
+    if (!isValidEmail(cleanEmail)) {
       setAuthNotice(
-        "Ingresa tu nombre y apellido y un número de celular válido."
+        "Revisa el formato del correo (ej. usuario@gmail.com). Si no llega correo directo, aquí verás tu código."
       );
       return;
     }
-
     const code = String(Math.floor(100000 + Math.random() * 900000));
     setGeneratedCode(code);
-    setCodeInput(code);
-    setAuthNotice(
-      `Listo ${cleanName} (${cleanPhone}). Código ${code} generado — toca "Entrar" para guardar en la base de datos.`
-    );
+    setAuthNotice(`Código generado (${code}) para ${cleanEmail}.`);
   };
 
   const handleVerifyLogin = (e) => {
     e.preventDefault();
-    const cleanName = authForm.name.trim();
-    const cleanPhone = authForm.phone.trim();
-    const phoneDigits = normalizePhoneDigits(cleanPhone);
-
-    if (!cleanName || phoneDigits.length < 7) {
-      setAuthNotice(
-        "Completa tu nombre y apellido y tu número de celular para registrarte."
-      );
+    if (!generatedCode || codeInput.trim() !== generatedCode) {
+      setAuthNotice("Código incorrecto. Genera o verifica el código.");
       return;
     }
-
-    let expectedCode = generatedCode;
-    if (!expectedCode) {
-      expectedCode = String(Math.floor(100000 + Math.random() * 900000));
-      setGeneratedCode(expectedCode);
-    }
-
-    if (codeInput.trim() && codeInput.trim() !== expectedCode) {
-      setAuthNotice(`Código incorrecto. Usa el código generado: ${expectedCode}.`);
-      return;
-    }
-
     const session = {
-      name: cleanName,
-      phone: cleanPhone,
+      name: authForm.name.trim(),
+      phone: authForm.phone.trim(),
       email: authForm.email.trim(),
       expiresAt: Date.now() + SESSION_DURATION_MS,
     };
-
-    setState((prev) => ({
-      ...prev,
-      clients: upsertClientRecord(prev.clients || [], session),
-      clientSession: session,
-      activityHistory: appendLog(
-        prev,
-        "Clientes",
-        `Cliente guardado en BD (${session.name} • ${session.phone}) — Sesión 15m`
-      ),
-    }));
+    setState((prev) => {
+      const exists = prev.clients.some(
+        (c) => c.email.toLowerCase() === session.email.toLowerCase()
+      );
+      const nextClients = exists
+        ? prev.clients
+        : [
+            ...prev.clients,
+            {
+              name: session.name,
+              phone: session.phone,
+              email: session.email,
+              totalSpentUSD: 0,
+              visits: [],
+            },
+          ];
+      return {
+        ...prev,
+        clients: nextClients,
+        clientSession: session,
+        activityHistory: appendLog(
+          prev,
+          "Clientes",
+          `Inicio de sesión (15m): ${session.name}`
+        ),
+      };
+    });
     setAuthNotice("");
     setNavTab("resumen");
   };
@@ -938,9 +612,7 @@ export default function App() {
   const handleConfirmBookingWithAutopay = (e) => {
     e.preventDefault();
     if (!activeSession) {
-      setBookingMsg(
-        "Regístrate o inicia sesión en Perfil con tu nombre, apellido y celular para continuar."
-      );
+      setBookingMsg("Inicia sesión en Perfil (15 min) para continuar.");
       setNavTab("perfil");
       return;
     }
@@ -980,7 +652,6 @@ export default function App() {
     const waText = [
       "Hola barbero, el pago de la cita ya está listo.",
       `Cliente: ${activeSession.name}`,
-      activeSession.phone ? `Celular: ${activeSession.phone}` : "",
       `Servicio: ${srv.name} ($${srv.priceUSD} / Bs. ${toBs(srv.priceUSD)})`,
       `Fecha y hora: ${selectedDateStr} a las ${booking.time}`,
       `Método: ${booking.paymentChannel}`,
@@ -997,11 +668,6 @@ export default function App() {
 
     setState((prev) => ({
       ...prev,
-      clients: upsertClientRecord(prev.clients || [], {
-        name: activeSession.name,
-        phone: activeSession.phone || "",
-        email: activeSession.email || "",
-      }),
       appointments: [newAppt, ...prev.appointments],
       activityHistory: appendLog(
         prev,
@@ -1061,24 +727,24 @@ export default function App() {
         a.id === id ? { ...a, status: nextStatus } : a
       );
 
-      let updatedClients = upsertClientRecord([...(prev.clients || [])], {
-        name: target.clientName,
-        phone: target.phone || "",
-        email: target.email || "",
-      });
+      let updatedClients = [...prev.clients];
       let updatedFiados = [...prev.fiados];
 
       const ensureClient = (name, phone, email) => {
-        updatedClients = upsertClientRecord(updatedClients, {
-          name,
-          phone,
-          email,
-        });
-        return updatedClients.findIndex(
+        const idx = updatedClients.findIndex(
           (c) =>
-            (email && c.email && c.email.toLowerCase() === email.toLowerCase()) ||
+            (email && c.email.toLowerCase() === email.toLowerCase()) ||
             c.name.toLowerCase() === name.toLowerCase()
         );
+        if (idx >= 0) return idx;
+        updatedClients.push({
+          name,
+          phone: phone || "",
+          email: email || "",
+          totalSpentUSD: 0,
+          visits: [],
+        });
+        return updatedClients.length - 1;
       };
 
       if (nextStatus === "completada" && target.status !== "completada") {
@@ -1093,13 +759,13 @@ export default function App() {
           totalSpentUSD:
             Number(c.totalSpentUSD || 0) + Number(target.priceUSD || 0),
           visits: [
+            ...(c.visits || []),
             {
               date: target.date,
               service: target.serviceName,
               amountUSD: target.priceUSD,
-              type: `Confirmado (${target.time})`,
+              type: "Confirmado",
             },
-            ...(c.visits || []),
           ],
         };
       }
@@ -1326,9 +992,6 @@ export default function App() {
                 ? parsed.appointments
                 : prev.appointments,
               fiados: Array.isArray(parsed.fiados) ? parsed.fiados : prev.fiados,
-              clients: Array.isArray(parsed.clients)
-                ? parsed.clients
-                : prev.clients,
               dailyCuts: Array.isArray(parsed.dailyCuts)
                 ? parsed.dailyCuts
                 : prev.dailyCuts,
@@ -1425,7 +1088,6 @@ export default function App() {
 
   const adminSections = [
     ["resumen", "RESUMEN"],
-    ["clientes", "CLIENTES"],
     ["agenda", "AGENDA"],
     ["finanzas", "FINANZAS"],
     ["fiados", "FIADOS"],
@@ -1486,7 +1148,7 @@ export default function App() {
         }, rgba(7,8,11,0.97)), url(${state.bgImage})`,
       }}
     >
-      {/* Animación CSS de copos cayendo detrás de las letras */}
+      {/* Animación CSS de copos cayendo constantemente en Navidad */}
       <style>{`
         @keyframes snowFallContinuous {
           0% {
@@ -1494,109 +1156,45 @@ export default function App() {
             opacity: 0;
           }
           15% {
-            opacity: 0.72;
+            opacity: 0.85;
           }
           85% {
-            opacity: 0.72;
+            opacity: 0.85;
           }
           100% {
             transform: translate3d(var(--drift, 14px), 105vh, 0) rotate(360deg);
             opacity: 0;
           }
         }
-        @keyframes flakeBurst {
-          0% {
-            transform: translate(-50%, -50%) scale(0.5);
-            opacity: 1;
-          }
-          100% {
-            transform: translate(-50%, -50%) scale(2.4);
-            opacity: 0;
-          }
-        }
-        .snowflake-layer-item {
+        .snowflake-item {
           position: fixed;
           top: -8vh;
-          z-index: 12;
+          pointer-events: none;
+          z-index: 25;
           color: #ffffff;
           text-shadow: 0 0 8px rgba(255,255,255,0.45);
           animation-name: snowFallContinuous;
           animation-timing-function: linear;
           animation-iteration-count: infinite;
-          cursor: grab;
-          touch-action: none;
-        }
-        .snowflake-layer-item:active {
-          cursor: grabbing;
-        }
-        .flake-explosion-ring {
-          position: fixed;
-          z-index: 26;
-          pointer-events: none;
-          animation: flakeBurst 0.65s ease-out forwards;
         }
       `}</style>
 
-      {/* Copos cayendo detrás del contenido principal (z-12 < z-20) */}
       {showSnow &&
-        SNOWFLAKES.map((flake) => {
-          const isBeingDragged = draggedFlake?.id === flake.id;
-          return (
-            <span
-              key={flake.id}
-              onPointerDown={(e) => startFlakeInteraction(e, flake)}
-              title="Toca para explotar o gira 3 círculos a la derecha"
-              className="snowflake-layer-item select-none px-1.5 py-1"
-              style={{
-                left: flake.left,
-                fontSize: flake.size,
-                animationDuration: flake.duration,
-                animationDelay: flake.delay,
-                "--drift": flake.drift,
-                opacity: isBeingDragged ? 0 : undefined,
-              }}
-            >
-              ❄
-            </span>
-          );
-        })}
-
-      {/* Copo agarrado girando hacia la derecha */}
-      {draggedFlake && (
-        <div
-          style={{
-            left: draggedFlake.x,
-            top: draggedFlake.y,
-            transform: `translate(-50%, -50%) rotate(${draggedFlake.angleDeg}deg) scale(${
-              1 + draggedFlake.progressTurns * 0.45
-            })`,
-          }}
-          className="fixed z-40 pointer-events-none flex flex-col items-center"
-        >
-          <span className="text-3xl text-amber-200 drop-shadow-[0_0_12px_rgba(251,191,36,0.9)]">
+        SNOWFLAKES.map((flake, idx) => (
+          <span
+            key={idx}
+            className="snowflake-item select-none"
+            style={{
+              left: flake.left,
+              fontSize: flake.size,
+              animationDuration: flake.duration,
+              animationDelay: flake.delay,
+              "--drift": flake.drift,
+            }}
+          >
             ❄
           </span>
-          <span className="mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/80 text-amber-300 border border-amber-300/40 whitespace-nowrap">
-            {Math.round(draggedFlake.progressTurns * 100)}% de 3 giros ↻
-          </span>
-        </div>
-      )}
-
-      {/* Explosión visual al tocar un copo */}
-      {Object.entries(explodedFlakes).map(([id, exp]) => (
-        <div
-          key={id}
-          style={{ left: exp.x, top: exp.y }}
-          className="flake-explosion-ring text-amber-200 text-2xl font-bold"
-        >
-          ✦ ❄ ✦
-        </div>
-      ))}
-
-      {/* Modal grande de Santa al completar ~3 círculos hacia la derecha */}
-      {showSantaModal && (
-        <SantaGreetingModal onClose={() => setShowSantaModal(false)} />
-      )}
+        ))}
 
       {/* Cabecera Superior */}
       <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#090A0E]/92 backdrop-blur-xl">
@@ -1674,7 +1272,7 @@ export default function App() {
         )}
       </header>
 
-      <main className="relative z-20 max-w-3xl mx-auto px-4 pt-5 space-y-5">
+      <main className="max-w-3xl mx-auto px-4 pt-5 space-y-5">
         {mode === "admin" ? (
           !adminUnlocked ? (
             <section
@@ -1824,13 +1422,11 @@ export default function App() {
                     </p>
                   </div>
                   <div className={`${panelCard} p-4`}>
-                    <p className="text-zinc-400">Clientes (A–Z)</p>
+                    <p className="text-zinc-400">Citas</p>
                     <p className="text-base font-bold text-white mt-1">
-                      {sortedClientsAZ.length}
+                      {state.appointments.length}
                     </p>
-                    <p className="text-zinc-400">
-                      {clientsWithHistoryCount} con historial
-                    </p>
+                    <p className="text-zinc-400">Bloques 30m</p>
                   </div>
                   <div className={`${panelCard} p-4`}>
                     <p className={palette.accentText}>Comisión ({commRate}%)</p>
@@ -1841,235 +1437,6 @@ export default function App() {
                       {isTodayCommissionSettled ? "Liberada hoy" : "Pendiente hoy"}
                     </p>
                   </div>
-                </div>
-              )}
-
-              {/* BASE DE DATOS DE CLIENTES CON HISTORIAL (SOLO ADMIN, A-Z, NUMERADA) */}
-              {adminTab === "clientes" && (
-                <div className="space-y-4 text-xs">
-                  <div className={`${panelCard} p-5 space-y-3`}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="text-[10px] uppercase tracking-[0.22em] text-zinc-400 font-semibold">
-                          SOLO ADMINISTRADOR • ORDEN A–Z
-                        </span>
-                        <h2 className="text-2xl font-serif text-white">
-                          Base de datos de clientes
-                        </h2>
-                      </div>
-                      <div className="text-right">
-                        <span
-                          className={`inline-block px-3 py-1 rounded-xl border font-bold ${palette.badgeSoft}`}
-                        >
-                          Total: {sortedClientsAZ.length} cliente(s)
-                        </span>
-                        <p className="text-[11px] text-zinc-400 mt-1">
-                          Con historial: {clientsWithHistoryCount}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-2">
-                      <input
-                        type="text"
-                        placeholder="Buscar cliente por nombre, apellido, celular o correo..."
-                        value={clientSearch}
-                        onChange={(e) => setClientSearch(e.target.value)}
-                        className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-[#0D0F14] border border-white/10"
-                      />
-                    </div>
-
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const cleanName = newClientForm.name.trim();
-                        if (!cleanName) return;
-                        const key = cleanName.toLowerCase();
-                        setState((prev) => ({
-                          ...prev,
-                          clients: upsertClientRecord(prev.clients || [], {
-                            name: cleanName,
-                            phone: newClientForm.phone.trim(),
-                            email: newClientForm.email.trim(),
-                          }),
-                          activityHistory: appendLog(
-                            prev,
-                            "Clientes",
-                            `Cliente registrado/actualizado en BD: ${cleanName}`
-                          ),
-                        }));
-                        setSelectedClientKey(key);
-                        setNewClientForm({ name: "", phone: "", email: "" });
-                      }}
-                      className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1"
-                    >
-                      <input
-                        type="text"
-                        placeholder="Nombre y apellido"
-                        value={newClientForm.name}
-                        onChange={(e) =>
-                          setNewClientForm({
-                            ...newClientForm,
-                            name: e.target.value,
-                          })
-                        }
-                        className="px-3 py-2 rounded-xl bg-[#0D0F14] border border-white/10"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Número de celular"
-                        value={newClientForm.phone}
-                        onChange={(e) =>
-                          setNewClientForm({
-                            ...newClientForm,
-                            phone: e.target.value,
-                          })
-                        }
-                        className="px-3 py-2 rounded-xl bg-[#0D0F14] border border-white/10"
-                      />
-                      <input
-                        type="email"
-                        placeholder="Correo (opcional)"
-                        value={newClientForm.email}
-                        onChange={(e) =>
-                          setNewClientForm({
-                            ...newClientForm,
-                            email: e.target.value,
-                          })
-                        }
-                        className="px-3 py-2 rounded-xl bg-[#0D0F14] border border-white/10"
-                      />
-                      <button
-                        type="submit"
-                        className={`sm:col-span-3 py-2 rounded-xl font-bold ${palette.primaryBtn}`}
-                      >
-                        Agregar Cliente a la Base de Datos
-                      </button>
-                    </form>
-                  </div>
-
-                  <div className="space-y-2">
-                    {filteredClientsAZ.length === 0 ? (
-                      <div className={`${panelCard} p-6 text-center text-zinc-400`}>
-                        No hay clientes registrados que coincidan con la búsqueda.
-                      </div>
-                    ) : (
-                      filteredClientsAZ.map((client, idx) => {
-                        const isSelected = selectedClientKey === client.key;
-                        const visitsCount = Array.isArray(client.visits)
-                          ? client.visits.length
-                          : 0;
-                        return (
-                          <button
-                            key={client.key}
-                            type="button"
-                            onClick={() => setSelectedClientKey(client.key)}
-                            className={`w-full text-left p-4 rounded-2xl border flex items-center justify-between gap-3 transition ${
-                              isSelected
-                                ? "bg-[#1F232E] border-amber-300/70"
-                                : `${subCard} hover:border-white/20`
-                            }`}
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <span
-                                className={`h-7 min-w-[28px] px-2 rounded-xl flex items-center justify-center font-extrabold text-xs border ${palette.badgeSoft}`}
-                              >
-                                #{idx + 1}
-                              </span>
-                              <div className="min-w-0">
-                                <p className="font-bold text-sm text-white truncate">
-                                  {client.name}
-                                </p>
-                                <p className="text-zinc-400 truncate">
-                                  {client.phone || "Sin celular"}
-                                  {client.email ? ` • ${client.email}` : ""}
-                                </p>
-                              </div>
-                            </div>
-
-                            <div className="text-right shrink-0">
-                              <p className={`font-bold ${palette.accentText}`}>
-                                ${Number(client.totalSpentUSD || 0).toFixed(2)}
-                              </p>
-                              <p className="text-zinc-400">
-                                {visitsCount} historial(es)
-                              </p>
-                            </div>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-
-                  {activeClientRecord && (
-                    <div className={`${panelCard} p-5 space-y-3`}>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <span
-                            className={`text-[10px] uppercase tracking-wider ${palette.accentText}`}
-                          >
-                            HISTORIAL DEL CLIENTE
-                          </span>
-                          <h3 className="text-base font-bold text-white">
-                            {activeClientRecord.name}
-                          </h3>
-                          <p className="text-zinc-400">
-                            {activeClientRecord.phone || "Sin celular"}
-                            {activeClientRecord.email
-                              ? ` • ${activeClientRecord.email}`
-                              : ""}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <p className={`font-bold ${palette.accentText}`}>
-                            Total: $
-                            {Number(
-                              activeClientRecord.totalSpentUSD || 0
-                            ).toFixed(2)}
-                          </p>
-                          <p className="text-zinc-400">
-                            Bs. {toBs(activeClientRecord.totalSpentUSD || 0)}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="border-t border-white/10 pt-2.5 space-y-1.5">
-                        <p className="font-semibold text-zinc-300">
-                          Historial de visitas y servicios (
-                          {(activeClientRecord.visits || []).length})
-                        </p>
-                        {!activeClientRecord.visits ||
-                        activeClientRecord.visits.length === 0 ? (
-                          <p className="text-zinc-400 py-2">
-                            Este cliente aún no tiene visitas confirmadas en su
-                            historial.
-                          </p>
-                        ) : (
-                          activeClientRecord.visits.map((v, vIdx) => (
-                            <div
-                              key={vIdx}
-                              className="p-2.5 rounded-xl bg-[#0D0F14] flex items-center justify-between"
-                            >
-                              <div>
-                                <p className="font-semibold text-white">
-                                  {v.service} — $
-                                  {Number(v.amountUSD || 0).toFixed(2)}
-                                </p>
-                                <p className="text-zinc-400">
-                                  Fecha: {v.date} • {v.type || "Visita"}
-                                </p>
-                              </div>
-                              <span
-                                className={`text-[11px] px-2 py-0.5 rounded-full bg-white/10 ${palette.accentText}`}
-                              >
-                                Bs. {toBs(v.amountUSD || 0)}
-                              </span>
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
 
@@ -2970,7 +2337,7 @@ export default function App() {
 
                     <div className="flex items-center justify-between pt-1">
                       <span className="text-zinc-300">
-                        Nieve cayendo detrás del texto (modo Navidad)
+                        Nieve cayendo constantemente (modo Navidad)
                       </span>
                       <button
                         type="button"
@@ -3896,10 +3263,7 @@ export default function App() {
                   <div className="space-y-3 text-xs">
                     <div className={`${subCard} p-4`}>
                       <p className="font-bold text-sm">{activeSession.name}</p>
-                      <p className="text-zinc-400">
-                        Celular: {activeSession.phone}
-                        {activeSession.email ? ` • ${activeSession.email}` : ""}
-                      </p>
+                      <p className="text-zinc-400">{activeSession.email}</p>
                     </div>
                     <button
                       onClick={() => {
@@ -3928,7 +3292,7 @@ export default function App() {
                     />
                     <input
                       type="tel"
-                      placeholder="Número de celular (ej. 04120000000)"
+                      placeholder="Teléfono"
                       value={authForm.phone}
                       onChange={(e) =>
                         setAuthForm({ ...authForm, phone: e.target.value })
@@ -3937,7 +3301,7 @@ export default function App() {
                     />
                     <input
                       type="email"
-                      placeholder="Correo (opcional)"
+                      placeholder="Correo (ej. nombre@gmail.com)"
                       value={authForm.email}
                       onChange={(e) =>
                         setAuthForm({ ...authForm, email: e.target.value })
@@ -3954,16 +3318,16 @@ export default function App() {
                       </button>
                       <input
                         type="text"
-                        placeholder="Código 6 dígitos (opcional si entras directo)"
+                        placeholder="Código 6 dígitos"
                         value={codeInput}
                         onChange={(e) => setCodeInput(e.target.value)}
-                        className="flex-1 min-w-[140px] px-3 py-2.5 rounded-xl bg-[#0D0F14] border border-white/10"
+                        className="flex-1 min-w-[130px] px-3 py-2.5 rounded-xl bg-[#0D0F14] border border-white/10"
                       />
                       <button
                         type="submit"
                         className={`px-4 py-2.5 rounded-xl font-bold ${palette.primaryBtn}`}
                       >
-                        Registrar y Entrar
+                        Entrar
                       </button>
                     </div>
                     {authNotice && (
@@ -4047,7 +3411,7 @@ export default function App() {
       )}
 
       {/* Pie Inferior con Círculo (Logo o Inicial) + Nombre */}
-      <footer className="relative z-20 max-w-3xl mx-auto px-4 pt-6 pb-4 flex items-center justify-center gap-2.5 text-xs text-zinc-400">
+      <footer className="max-w-3xl mx-auto px-4 pt-6 pb-4 flex items-center justify-center gap-2.5 text-xs text-zinc-400">
         {renderBrandCircle("h-7 w-7", "text-xs", true)}
         <span>
           Barber Studio Rodriguez {isChristmas ? "• Navidad 🎄 " : ""}•
