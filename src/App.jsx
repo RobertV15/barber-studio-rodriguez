@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 
-const STORAGE_KEY = "barber_studio_rodriguez_v6";
+const STORAGE_KEY = "barber_studio_rodriguez_v8";
 const DEFAULT_PIN = "1234";
 const SESSION_DURATION_MS = 15 * 60 * 1000;
 const CUT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -97,12 +97,28 @@ const COLOR_PALETTES = {
     borderClass: "border-emerald-400/25",
     accentText: "text-amber-300",
     mutedAccentText: "text-rose-300",
-    primaryBtn: "bg-gradient-to-r from-rose-500 via-amber-300 to-emerald-400 text-zinc-950",
+    primaryBtn:
+      "bg-gradient-to-r from-rose-500 via-amber-300 to-emerald-400 text-zinc-950",
     activePill: "bg-rose-500/25 text-amber-200 border border-amber-300/40",
     badgeSoft: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30",
     glowClass: "shadow-emerald-950/30",
   },
 };
+
+const SNOWFLAKES = [
+  { left: "4%", size: "12px", duration: "9s", delay: "0s", drift: "14px" },
+  { left: "11%", size: "16px", duration: "12s", delay: "-3s", drift: "-18px" },
+  { left: "19%", size: "10px", duration: "8s", delay: "-5s", drift: "12px" },
+  { left: "27%", size: "15px", duration: "11s", delay: "-2s", drift: "-12px" },
+  { left: "35%", size: "13px", duration: "10s", delay: "-6s", drift: "16px" },
+  { left: "43%", size: "17px", duration: "13s", delay: "-4s", drift: "-15px" },
+  { left: "52%", size: "11px", duration: "8.5s", delay: "-1s", drift: "10px" },
+  { left: "60%", size: "15px", duration: "11.5s", delay: "-7s", drift: "-14px" },
+  { left: "68%", size: "12px", duration: "9.5s", delay: "-2.5s", drift: "15px" },
+  { left: "76%", size: "16px", duration: "12.5s", delay: "-5.5s", drift: "-16px" },
+  { left: "84%", size: "11px", duration: "9s", delay: "-4.5s", drift: "12px" },
+  { left: "92%", size: "14px", duration: "10.5s", delay: "-1.5s", drift: "-12px" },
+];
 
 const getDayKey = (ts = Date.now()) => {
   const d = new Date(ts);
@@ -117,6 +133,7 @@ const defaultState = {
   bgImage: DEFAULT_BG,
   companyLogo: "",
   paletteId: "navidad",
+  snowEnabled: true,
   adminPin: DEFAULT_PIN,
   commissionRatePercent: 1,
   settledCommissionDays: {},
@@ -216,6 +233,25 @@ function readImageFileAsDataUrl(file, maxWidth = 1100, quality = 0.78) {
   });
 }
 
+function SantaHat({ className = "w-5 h-4" }) {
+  return (
+    <svg
+      viewBox="0 0 48 34"
+      className={className}
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path
+        d="M8 25C11 11 23 5 35 10C39 12 41 16 42 20L36 22C34 17 30 14 25 14C19 14 15 18 14 25H8Z"
+        fill="#EF4444"
+      />
+      <rect x="6" y="23" width="32" height="6" rx="3" fill="#FFFFFF" />
+      <circle cx="42" cy="21" r="4" fill="#FFFFFF" />
+    </svg>
+  );
+}
+
 export default function App() {
   const [state, setState] = useState(() => {
     try {
@@ -256,6 +292,15 @@ export default function App() {
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState("");
   const [adminTab, setAdminTab] = useState("resumen");
+
+  // Base de datos de clientes (solo en Admin)
+  const [selectedClientKey, setSelectedClientKey] = useState("");
+  const [clientSearch, setClientSearch] = useState("");
+  const [newClientForm, setNewClientForm] = useState({
+    name: "",
+    phone: "",
+    email: "",
+  });
 
   // Acceso / Sesión 15 min
   const [authForm, setAuthForm] = useState({ name: "", phone: "", email: "" });
@@ -445,6 +490,7 @@ export default function App() {
 
   const palette = COLOR_PALETTES[state.paletteId] || COLOR_PALETTES.navidad;
   const isChristmas = palette.id === "navidad";
+  const showSnow = isChristmas && Boolean(state.snowEnabled);
 
   const activeSession =
     state.clientSession && now < state.clientSession.expiresAt
@@ -466,6 +512,94 @@ export default function App() {
       ),
     [state.dailyCuts, now]
   );
+
+  // Base de datos de clientes ordenada A-Z y con historial consolidado
+  const sortedClientsAZ = useMemo(() => {
+    const raw = Array.isArray(state.clients) ? state.clients : [];
+    const byName = new Map();
+
+    for (const c of raw) {
+      const name = String(c.name || "").trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const prev = byName.get(key) || {
+        key,
+        name,
+        phone: c.phone || "",
+        email: c.email || "",
+        totalSpentUSD: 0,
+        visits: [],
+      };
+      prev.phone = c.phone || prev.phone;
+      prev.email = c.email || prev.email;
+      prev.totalSpentUSD = Math.max(
+        Number(prev.totalSpentUSD || 0),
+        Number(c.totalSpentUSD || 0)
+      );
+      if (Array.isArray(c.visits) && c.visits.length > 0) {
+        prev.visits = [...c.visits, ...prev.visits];
+      }
+      byName.set(key, prev);
+    }
+
+    // También incluir clientes que aparezcan en citas o fiados si no estaban aún
+    for (const apt of state.appointments || []) {
+      const name = String(apt.clientName || "").trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const existing = byName.get(key);
+      if (!existing) {
+        byName.set(key, {
+          key,
+          name,
+          phone: apt.phone || "",
+          email: apt.email || "",
+          totalSpentUSD: apt.status === "completada" ? Number(apt.priceUSD || 0) : 0,
+          visits:
+            apt.status === "completada"
+              ? [
+                  {
+                    date: apt.date,
+                    service: apt.serviceName,
+                    amountUSD: apt.priceUSD,
+                    type: "Confirmado",
+                  },
+                ]
+              : [],
+        });
+      }
+    }
+
+    return Array.from(byName.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, "es", { sensitivity: "base" })
+    );
+  }, [state.clients, state.appointments]);
+
+  const filteredClientsAZ = useMemo(() => {
+    const q = clientSearch.trim().toLowerCase();
+    if (!q) return sortedClientsAZ;
+    return sortedClientsAZ.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        String(c.phone || "").toLowerCase().includes(q) ||
+        String(c.email || "").toLowerCase().includes(q)
+    );
+  }, [sortedClientsAZ, clientSearch]);
+
+  const clientsWithHistoryCount = useMemo(
+    () =>
+      sortedClientsAZ.filter(
+        (c) => Array.isArray(c.visits) && c.visits.length > 0
+      ).length,
+    [sortedClientsAZ]
+  );
+
+  const activeClientRecord = useMemo(() => {
+    if (!selectedClientKey) return null;
+    return (
+      sortedClientsAZ.find((c) => c.key === selectedClientKey) || null
+    );
+  }, [sortedClientsAZ, selectedClientKey]);
 
   const toBs = (usd) =>
     (Number(usd || 0) * Number(state.bcvRate || 1)).toFixed(2);
@@ -506,7 +640,11 @@ export default function App() {
     };
     setState((prev) => {
       const exists = prev.clients.some(
-        (c) => c.email.toLowerCase() === session.email.toLowerCase()
+        (c) =>
+          (session.email &&
+            c.email &&
+            c.email.toLowerCase() === session.email.toLowerCase()) ||
+          c.name.toLowerCase() === session.name.toLowerCase()
       );
       const nextClients = exists
         ? prev.clients
@@ -629,15 +767,33 @@ export default function App() {
 
     const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(waText)}`;
 
-    setState((prev) => ({
-      ...prev,
-      appointments: [newAppt, ...prev.appointments],
-      activityHistory: appendLog(
-        prev,
-        "Autopago",
-        `Autopago enviado por ${activeSession.name} • Ref ${booking.reference.trim()} • ${selectedDateStr} ${booking.time}`
-      ),
-    }));
+    setState((prev) => {
+      const exists = prev.clients.some(
+        (c) => c.name.toLowerCase() === activeSession.name.toLowerCase()
+      );
+      const nextClients = exists
+        ? prev.clients
+        : [
+            ...prev.clients,
+            {
+              name: activeSession.name,
+              phone: activeSession.phone || "",
+              email: activeSession.email || "",
+              totalSpentUSD: 0,
+              visits: [],
+            },
+          ];
+      return {
+        ...prev,
+        clients: nextClients,
+        appointments: [newAppt, ...prev.appointments],
+        activityHistory: appendLog(
+          prev,
+          "Autopago",
+          `Autopago enviado por ${activeSession.name} • Ref ${booking.reference.trim()} • ${selectedDateStr} ${booking.time}`
+        ),
+      };
+    });
 
     setLastWhatsappUrl(waUrl);
     setBookingMsg(
@@ -696,7 +852,7 @@ export default function App() {
       const ensureClient = (name, phone, email) => {
         const idx = updatedClients.findIndex(
           (c) =>
-            (email && c.email.toLowerCase() === email.toLowerCase()) ||
+            (email && c.email && c.email.toLowerCase() === email.toLowerCase()) ||
             c.name.toLowerCase() === name.toLowerCase()
         );
         if (idx >= 0) return idx;
@@ -722,13 +878,13 @@ export default function App() {
           totalSpentUSD:
             Number(c.totalSpentUSD || 0) + Number(target.priceUSD || 0),
           visits: [
-            ...(c.visits || []),
             {
               date: target.date,
               service: target.serviceName,
               amountUSD: target.priceUSD,
-              type: "Confirmado",
+              type: `Confirmado (${target.time})`,
             },
+            ...(c.visits || []),
           ],
         };
       }
@@ -955,6 +1111,9 @@ export default function App() {
                 ? parsed.appointments
                 : prev.appointments,
               fiados: Array.isArray(parsed.fiados) ? parsed.fiados : prev.fiados,
+              clients: Array.isArray(parsed.clients)
+                ? parsed.clients
+                : prev.clients,
               dailyCuts: Array.isArray(parsed.dailyCuts)
                 ? parsed.dailyCuts
                 : prev.dailyCuts,
@@ -1051,6 +1210,7 @@ export default function App() {
 
   const adminSections = [
     ["resumen", "RESUMEN"],
+    ["clientes", "CLIENTES"],
     ["agenda", "AGENDA"],
     ["finanzas", "FINANZAS"],
     ["fiados", "FIADOS"],
@@ -1076,25 +1236,34 @@ export default function App() {
       ? "R"
       : (activeSession?.name || "R").trim().charAt(0).toUpperCase() || "R";
 
-  const renderBrandCircle = (sizeClass = "h-9 w-9", textClass = "text-base") => (
-    <div
-      className={`${sizeClass} rounded-full border ${palette.borderClass} bg-[#151820] overflow-hidden flex items-center justify-center font-serif ${textClass} text-zinc-100 shrink-0`}
-    >
-      {state.companyLogo ? (
-        <img
-          src={state.companyLogo}
-          alt="Logo de la empresa"
-          className="h-full w-full object-cover"
-        />
-      ) : (
-        <span>{avatarInitial}</span>
+  const renderBrandCircle = (
+    sizeClass = "h-9 w-9",
+    textClass = "text-base",
+    withHat = false
+  ) => (
+    <div className="relative shrink-0">
+      {withHat && isChristmas && (
+        <SantaHat className="w-6 h-4 -top-2.5 -left-1.5 -rotate-12 z-10 pointer-events-none absolute" />
       )}
+      <div
+        className={`${sizeClass} rounded-full border ${palette.borderClass} bg-[#151820] overflow-hidden flex items-center justify-center font-serif ${textClass} text-zinc-100`}
+      >
+        {state.companyLogo ? (
+          <img
+            src={state.companyLogo}
+            alt="Logo de la empresa"
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <span>{avatarInitial}</span>
+        )}
+      </div>
     </div>
   );
 
   return (
     <div
-      className="min-h-screen pb-32 text-zinc-100 bg-cover bg-center"
+      className="relative min-h-screen pb-32 text-zinc-100 bg-cover bg-center overflow-x-clip"
       style={{
         backgroundColor: palette.bgBase,
         backgroundImage: `linear-gradient(to bottom, ${
@@ -1102,11 +1271,59 @@ export default function App() {
         }, rgba(7,8,11,0.97)), url(${state.bgImage})`,
       }}
     >
+      {/* Animación CSS de copos cayendo constantemente en Navidad */}
+      <style>{`
+        @keyframes snowFallContinuous {
+          0% {
+            transform: translate3d(0, -10vh, 0) rotate(0deg);
+            opacity: 0;
+          }
+          15% {
+            opacity: 0.85;
+          }
+          85% {
+            opacity: 0.85;
+          }
+          100% {
+            transform: translate3d(var(--drift, 14px), 105vh, 0) rotate(360deg);
+            opacity: 0;
+          }
+        }
+        .snowflake-item {
+          position: fixed;
+          top: -8vh;
+          pointer-events: none;
+          z-index: 25;
+          color: #ffffff;
+          text-shadow: 0 0 8px rgba(255,255,255,0.45);
+          animation-name: snowFallContinuous;
+          animation-timing-function: linear;
+          animation-iteration-count: infinite;
+        }
+      `}</style>
+
+      {showSnow &&
+        SNOWFLAKES.map((flake, idx) => (
+          <span
+            key={idx}
+            className="snowflake-item select-none"
+            style={{
+              left: flake.left,
+              fontSize: flake.size,
+              animationDuration: flake.duration,
+              animationDelay: flake.delay,
+              "--drift": flake.drift,
+            }}
+          >
+            ❄
+          </span>
+        ))}
+
       {/* Cabecera Superior */}
       <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#090A0E]/92 backdrop-blur-xl">
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
-            {renderBrandCircle("h-9 w-9", "text-base")}
+            {renderBrandCircle("h-9 w-9", "text-base", true)}
             <div className="min-w-0">
               <p className="text-xs sm:text-sm font-semibold tracking-[0.14em] text-zinc-100 truncate">
                 {displayTopName} {isChristmas ? "🎄" : ""}
@@ -1328,11 +1545,13 @@ export default function App() {
                     </p>
                   </div>
                   <div className={`${panelCard} p-4`}>
-                    <p className="text-zinc-400">Citas</p>
+                    <p className="text-zinc-400">Clientes (A–Z)</p>
                     <p className="text-base font-bold text-white mt-1">
-                      {state.appointments.length}
+                      {sortedClientsAZ.length}
                     </p>
-                    <p className="text-zinc-400">Bloques 30m</p>
+                    <p className="text-zinc-400">
+                      {clientsWithHistoryCount} con historial
+                    </p>
                   </div>
                   <div className={`${panelCard} p-4`}>
                     <p className={palette.accentText}>Comisión ({commRate}%)</p>
@@ -1343,6 +1562,256 @@ export default function App() {
                       {isTodayCommissionSettled ? "Liberada hoy" : "Pendiente hoy"}
                     </p>
                   </div>
+                </div>
+              )}
+
+              {/* BASE DE DATOS DE CLIENTES CON HISTORIAL (SOLO ADMIN, A-Z, NUMERADA) */}
+              {adminTab === "clientes" && (
+                <div className="space-y-4 text-xs">
+                  <div className={`${panelCard} p-5 space-y-3`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] uppercase tracking-[0.22em] text-zinc-400 font-semibold">
+                          SOLO ADMINISTRADOR • ORDEN A–Z
+                        </span>
+                        <h2 className="text-2xl font-serif text-white">
+                          Base de datos de clientes
+                        </h2>
+                      </div>
+                      <div className="text-right">
+                        <span
+                          className={`inline-block px-3 py-1 rounded-xl border font-bold ${palette.badgeSoft}`}
+                        >
+                          Total: {sortedClientsAZ.length} cliente(s)
+                        </span>
+                        <p className="text-[11px] text-zinc-400 mt-1">
+                          Con historial: {clientsWithHistoryCount}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="text"
+                        placeholder="Buscar cliente por nombre, teléfono o correo..."
+                        value={clientSearch}
+                        onChange={(e) => setClientSearch(e.target.value)}
+                        className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-[#0D0F14] border border-white/10"
+                      />
+                    </div>
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const cleanName = newClientForm.name.trim();
+                        if (!cleanName) return;
+                        const key = cleanName.toLowerCase();
+                        setState((prev) => {
+                          const exists = (prev.clients || []).some(
+                            (c) => String(c.name || "").trim().toLowerCase() === key
+                          );
+                          const nextClients = exists
+                            ? (prev.clients || []).map((c) =>
+                                String(c.name || "").trim().toLowerCase() === key
+                                  ? {
+                                      ...c,
+                                      phone: newClientForm.phone.trim() || c.phone,
+                                      email: newClientForm.email.trim() || c.email,
+                                    }
+                                  : c
+                              )
+                            : [
+                                ...(prev.clients || []),
+                                {
+                                  name: cleanName,
+                                  phone: newClientForm.phone.trim(),
+                                  email: newClientForm.email.trim(),
+                                  totalSpentUSD: 0,
+                                  visits: [],
+                                },
+                              ];
+                          return {
+                            ...prev,
+                            clients: nextClients,
+                            activityHistory: appendLog(
+                              prev,
+                              "Clientes",
+                              `Cliente registrado/actualizado en BD: ${cleanName}`
+                            ),
+                          };
+                        });
+                        setSelectedClientKey(key);
+                        setNewClientForm({ name: "", phone: "", email: "" });
+                      }}
+                      className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1"
+                    >
+                      <input
+                        type="text"
+                        placeholder="Nombre y apellido"
+                        value={newClientForm.name}
+                        onChange={(e) =>
+                          setNewClientForm({
+                            ...newClientForm,
+                            name: e.target.value,
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-[#0D0F14] border border-white/10"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Teléfono"
+                        value={newClientForm.phone}
+                        onChange={(e) =>
+                          setNewClientForm({
+                            ...newClientForm,
+                            phone: e.target.value,
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-[#0D0F14] border border-white/10"
+                      />
+                      <input
+                        type="email"
+                        placeholder="Correo (opcional)"
+                        value={newClientForm.email}
+                        onChange={(e) =>
+                          setNewClientForm({
+                            ...newClientForm,
+                            email: e.target.value,
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-[#0D0F14] border border-white/10"
+                      />
+                      <button
+                        type="submit"
+                        className={`sm:col-span-3 py-2 rounded-xl font-bold ${palette.primaryBtn}`}
+                      >
+                        Agregar Cliente a la Base de Datos
+                      </button>
+                    </form>
+                  </div>
+
+                  {/* Lista Numerada Automáticamente de la A a la Z */}
+                  <div className="space-y-2">
+                    {filteredClientsAZ.length === 0 ? (
+                      <div className={`${panelCard} p-6 text-center text-zinc-400`}>
+                        No hay clientes registrados que coincidan con la búsqueda.
+                      </div>
+                    ) : (
+                      filteredClientsAZ.map((client, idx) => {
+                        const isSelected = selectedClientKey === client.key;
+                        const visitsCount = Array.isArray(client.visits)
+                          ? client.visits.length
+                          : 0;
+                        return (
+                          <button
+                            key={client.key}
+                            type="button"
+                            onClick={() => setSelectedClientKey(client.key)}
+                            className={`w-full text-left p-4 rounded-2xl border flex items-center justify-between gap-3 transition ${
+                              isSelected
+                                ? "bg-[#1F232E] border-amber-300/70"
+                                : `${subCard} hover:border-white/20`
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span
+                                className={`h-7 min-w-[28px] px-2 rounded-xl flex items-center justify-center font-extrabold text-xs border ${palette.badgeSoft}`}
+                              >
+                                #{idx + 1}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="font-bold text-sm text-white truncate">
+                                  {client.name}
+                                </p>
+                                <p className="text-zinc-400 truncate">
+                                  {client.phone || "Sin teléfono"} •{" "}
+                                  {client.email || "Sin correo"}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="text-right shrink-0">
+                              <p className={`font-bold ${palette.accentText}`}>
+                                ${Number(client.totalSpentUSD || 0).toFixed(2)}
+                              </p>
+                              <p className="text-zinc-400">
+                                {visitsCount} historial(es)
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Detalle e Historial del Cliente Seleccionado */}
+                  {activeClientRecord && (
+                    <div className={`${panelCard} p-5 space-y-3`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span
+                            className={`text-[10px] uppercase tracking-wider ${palette.accentText}`}
+                          >
+                            HISTORIAL DEL CLIENTE
+                          </span>
+                          <h3 className="text-base font-bold text-white">
+                            {activeClientRecord.name}
+                          </h3>
+                          <p className="text-zinc-400">
+                            {activeClientRecord.phone || "Sin teléfono"} •{" "}
+                            {activeClientRecord.email || "Sin correo"}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className={`font-bold ${palette.accentText}`}>
+                            Total: $
+                            {Number(
+                              activeClientRecord.totalSpentUSD || 0
+                            ).toFixed(2)}
+                          </p>
+                          <p className="text-zinc-400">
+                            Bs. {toBs(activeClientRecord.totalSpentUSD || 0)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                        <p className="font-semibold text-zinc-300">
+                          Historial de visitas y servicios (
+                          {(activeClientRecord.visits || []).length})
+                        </p>
+                        {!activeClientRecord.visits ||
+                        activeClientRecord.visits.length === 0 ? (
+                          <p className="text-zinc-400 py-2">
+                            Este cliente aún no tiene visitas confirmadas en su
+                            historial.
+                          </p>
+                        ) : (
+                          activeClientRecord.visits.map((v, vIdx) => (
+                            <div
+                              key={vIdx}
+                              className="p-2.5 rounded-xl bg-[#0D0F14] flex items-center justify-between"
+                            >
+                              <div>
+                                <p className="font-semibold text-white">
+                                  {v.service} — $
+                                  {Number(v.amountUSD || 0).toFixed(2)}
+                                </p>
+                                <p className="text-zinc-400">
+                                  Fecha: {v.date} • {v.type || "Visita"}
+                                </p>
+                              </div>
+                              <span
+                                className={`text-[11px] px-2 py-0.5 rounded-full bg-white/10 ${palette.accentText}`}
+                              >
+                                Bs. {toBs(v.amountUSD || 0)}
+                              </span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2205,7 +2674,7 @@ export default function App() {
 
               {adminTab === "configuracion" && (
                 <div className="space-y-4 text-xs">
-                  {/* Paleta de Colores + Navidad Guardable */}
+                  {/* Paleta de Colores + Navidad + Nieve Constante Guardable */}
                   <div className={`${panelCard} p-5 space-y-3`}>
                     <p className="font-bold text-sm">
                       Paleta de Colores y Estilo (Se guarda automáticamente)
@@ -2240,6 +2709,35 @@ export default function App() {
                         );
                       })}
                     </div>
+
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-zinc-300">
+                        Nieve cayendo constantemente (modo Navidad)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setState((prev) => ({
+                            ...prev,
+                            snowEnabled: !prev.snowEnabled,
+                            activityHistory: appendLog(
+                              prev,
+                              "Configuración",
+                              `Nieve navideña ${
+                                !prev.snowEnabled ? "activada" : "pausada"
+                              }`
+                            ),
+                          }))
+                        }
+                        className={`px-3 py-1.5 rounded-xl font-bold ${
+                          state.snowEnabled
+                            ? "bg-emerald-400 text-zinc-950"
+                            : "bg-white/10 text-zinc-300"
+                        }`}
+                      >
+                        {state.snowEnabled ? "Activa ❄" : "Pausada"}
+                      </button>
+                    </div>
                   </div>
 
                   {/* Logo de la Empresa + Fondo desde Galería */}
@@ -2250,10 +2748,10 @@ export default function App() {
 
                     <div className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#0D0F14] border border-white/10">
                       <div className="flex items-center gap-3">
-                        {renderBrandCircle("h-11 w-11", "text-lg")}
+                        {renderBrandCircle("h-11 w-11", "text-lg", true)}
                         <div>
                           <p className="font-semibold text-white">
-                            Logo para círculo inferior izquierdo
+                            Logo para círculo al lado del nombre
                           </p>
                           <p className="text-zinc-400">
                             {state.companyLogo
@@ -2289,7 +2787,7 @@ export default function App() {
                                 ),
                               }));
                               setConfigMsg(
-                                "Logo de la empresa guardado para el círculo inferior izquierdo."
+                                "Logo de la empresa guardado para el círculo al lado del nombre."
                               );
                             }}
                           />
@@ -2535,9 +3033,14 @@ export default function App() {
                         : "Sin sesión"}
                     </span>
                   </div>
-                  <h2 className="text-2xl font-serif font-normal text-white">
-                    Barber Studio Rodriguez {isChristmas ? "🎄" : ""}
-                  </h2>
+                  <div className="relative inline-flex items-center gap-2 pt-1">
+                    {isChristmas && (
+                      <SantaHat className="w-6 h-4 -top-2.5 -left-1 -rotate-12 pointer-events-none absolute" />
+                    )}
+                    <h2 className="text-2xl font-serif font-normal text-white">
+                      Barber Studio Rodriguez {isChristmas ? "🎄" : ""}
+                    </h2>
+                  </div>
                   <div className="grid grid-cols-3 gap-2.5 pt-1 text-center">
                     <button
                       onClick={() => setNavTab("servicios")}
@@ -3213,7 +3716,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Menú Inferior Horizontal con Resumen Central Grande */}
+      {/* Menú Inferior Horizontal con Resumen Central Grande y Gorrito */}
       {mode === "cliente" && (
         <nav className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[95%] max-w-xl rounded-3xl border border-white/15 bg-[#0C0E13]/92 backdrop-blur-2xl px-2 py-1.5 shadow-2xl">
           <div className="grid grid-cols-5 items-center text-center">
@@ -3240,19 +3743,24 @@ export default function App() {
               <span>Citas</span>
             </button>
 
-            <button
-              onClick={() => setNavTab("resumen")}
-              className={`-mt-5 py-2.5 px-2 rounded-2xl flex flex-col items-center justify-center font-extrabold shadow-xl transition ${
-                navTab === "resumen"
-                  ? `${palette.primaryBtn} scale-105`
-                  : "bg-white text-zinc-950 hover:scale-105"
-              }`}
-            >
-              <span className="text-base leading-none">
-                {isChristmas ? "🎄" : "⚡"}
-              </span>
-              <span className="text-[10px] mt-0.5">Resumen</span>
-            </button>
+            <div className="relative flex justify-center">
+              {isChristmas && (
+                <SantaHat className="w-7 h-5 -top-7 -left-1 -rotate-12 z-20 pointer-events-none absolute" />
+              )}
+              <button
+                onClick={() => setNavTab("resumen")}
+                className={`-mt-5 py-2.5 px-3 rounded-2xl flex flex-col items-center justify-center font-extrabold shadow-xl transition ${
+                  navTab === "resumen"
+                    ? `${palette.primaryBtn} scale-105`
+                    : "bg-white text-zinc-950 hover:scale-105"
+                }`}
+              >
+                <span className="text-base leading-none">
+                  {isChristmas ? "🎄" : "⚡"}
+                </span>
+                <span className="text-[10px] mt-0.5">Resumen</span>
+              </button>
+            </div>
 
             <button
               onClick={() => setNavTab("productos")}
@@ -3279,7 +3787,7 @@ export default function App() {
 
       {/* Pie Inferior con Círculo (Logo o Inicial) + Nombre */}
       <footer className="max-w-3xl mx-auto px-4 pt-6 pb-4 flex items-center justify-center gap-2.5 text-xs text-zinc-400">
-        {renderBrandCircle("h-7 w-7", "text-xs")}
+        {renderBrandCircle("h-7 w-7", "text-xs", true)}
         <span>
           Barber Studio Rodriguez {isChristmas ? "• Navidad 🎄 " : ""}•
           Desarrollado por Swuit_Web
