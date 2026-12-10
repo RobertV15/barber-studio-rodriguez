@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 
-const STORAGE_KEY = "barber_studio_rodriguez_v5";
+const STORAGE_KEY = "barber_studio_rodriguez_v6";
 const DEFAULT_PIN = "1234";
 const SESSION_DURATION_MS = 15 * 60 * 1000;
 const CUT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -59,6 +59,51 @@ const INITIAL_PRODUCTS = [
 const DEFAULT_BG =
   "https://images.unsplash.com/photo-1585747860715-2ba37e788b70?auto=format&fit=crop&w=1400&q=80";
 
+const COLOR_PALETTES = {
+  carbon_plata: {
+    id: "carbon_plata",
+    label: "Carbón & Plata",
+    bgBase: "#07080B",
+    cardBg: "#13151B",
+    subCardBg: "#171A21",
+    borderClass: "border-white/[0.09]",
+    accentText: "text-zinc-100",
+    mutedAccentText: "text-zinc-400",
+    primaryBtn: "bg-white text-zinc-950",
+    activePill: "bg-[#22252E] text-white border border-white/15",
+    badgeSoft: "bg-white/10 text-zinc-200 border-white/15",
+    glowClass: "",
+  },
+  oro_barberia: {
+    id: "oro_barberia",
+    label: "Carbón & Oro Barbería",
+    bgBase: "#08080A",
+    cardBg: "#141317",
+    subCardBg: "#1B181E",
+    borderClass: "border-amber-300/20",
+    accentText: "text-amber-300",
+    mutedAccentText: "text-amber-200/80",
+    primaryBtn: "bg-amber-300 text-zinc-950",
+    activePill: "bg-amber-300/20 text-amber-200 border border-amber-300/40",
+    badgeSoft: "bg-amber-300/15 text-amber-300 border-amber-300/30",
+    glowClass: "shadow-amber-950/20",
+  },
+  navidad: {
+    id: "navidad",
+    label: "Navidad (Rojo, Verde & Dorado)",
+    bgBase: "#090D0B",
+    cardBg: "#151114",
+    subCardBg: "#131D18",
+    borderClass: "border-emerald-400/25",
+    accentText: "text-amber-300",
+    mutedAccentText: "text-rose-300",
+    primaryBtn: "bg-gradient-to-r from-rose-500 via-amber-300 to-emerald-400 text-zinc-950",
+    activePill: "bg-rose-500/25 text-amber-200 border border-amber-300/40",
+    badgeSoft: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30",
+    glowClass: "shadow-emerald-950/30",
+  },
+};
+
 const getDayKey = (ts = Date.now()) => {
   const d = new Date(ts);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
@@ -70,6 +115,8 @@ const defaultState = {
   bcvRate: 50,
   bcvLastSync: "",
   bgImage: DEFAULT_BG,
+  companyLogo: "",
+  paletteId: "navidad",
   adminPin: DEFAULT_PIN,
   commissionRatePercent: 1,
   settledCommissionDays: {},
@@ -268,7 +315,7 @@ export default function App() {
   const [specialEndTime, setSpecialEndTime] = useState("15:00");
   const [cutForm, setCutForm] = useState({
     title: "",
-    badge: "¡HASTA EL MOMENTO!🔥",
+    badge: "¡HASTA EL MOMENTO! 🎄✨",
     modelStyle: "Low Fade + Textura",
     serviceId: INITIAL_SERVICES[0].id,
     img: "",
@@ -291,7 +338,6 @@ export default function App() {
   const [fiadosView, setFiadosView] = useState("pendientes");
 
   const [storeBankForm, setStoreBankForm] = useState(state.storeBank);
-  const [devBankForm, setDevBankForm] = useState(state.devBank);
   const [ratePercentInput, setRatePercentInput] = useState(
     String(state.commissionRatePercent ?? 1)
   );
@@ -396,6 +442,9 @@ export default function App() {
 
     return () => clearInterval(timer);
   }, []);
+
+  const palette = COLOR_PALETTES[state.paletteId] || COLOR_PALETTES.navidad;
+  const isChristmas = palette.id === "navidad";
 
   const activeSession =
     state.clientSession && now < state.clientSession.expiresAt
@@ -1012,11 +1061,8 @@ export default function App() {
     ["historial", "HISTORIAL"],
   ];
 
-  // Paleta de tarjetas separadas sobre fondo carbón profundo tipo captura
-  const panelCard =
-    "rounded-3xl border border-white/[0.08] bg-[#13151B]/90 backdrop-blur-xl shadow-xl";
-  const subCard =
-    "rounded-2xl border border-white/[0.08] bg-[#171A21]/90 backdrop-blur-md";
+  const panelCard = `rounded-3xl border ${palette.borderClass} bg-[#13151B]/90 backdrop-blur-xl shadow-xl ${palette.glowClass}`;
+  const subCard = `rounded-2xl border ${palette.borderClass} bg-[#171A21]/90 backdrop-blur-md`;
 
   const displayTopName =
     mode === "admin"
@@ -1030,26 +1076,44 @@ export default function App() {
       ? "R"
       : (activeSession?.name || "R").trim().charAt(0).toUpperCase() || "R";
 
+  const renderBrandCircle = (sizeClass = "h-9 w-9", textClass = "text-base") => (
+    <div
+      className={`${sizeClass} rounded-full border ${palette.borderClass} bg-[#151820] overflow-hidden flex items-center justify-center font-serif ${textClass} text-zinc-100 shrink-0`}
+    >
+      {state.companyLogo ? (
+        <img
+          src={state.companyLogo}
+          alt="Logo de la empresa"
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <span>{avatarInitial}</span>
+      )}
+    </div>
+  );
+
   return (
     <div
-      className="min-h-screen pb-28 text-zinc-100 bg-[#07080B] bg-cover bg-center"
+      className="min-h-screen pb-32 text-zinc-100 bg-cover bg-center"
       style={{
-        backgroundImage: `linear-gradient(to bottom, rgba(7,8,11,0.88), rgba(7,8,11,0.97)), url(${state.bgImage})`,
+        backgroundColor: palette.bgBase,
+        backgroundImage: `linear-gradient(to bottom, ${
+          isChristmas ? "rgba(10,22,16,0.82)" : "rgba(7,8,11,0.88)"
+        }, rgba(7,8,11,0.97)), url(${state.bgImage})`,
       }}
     >
-      {/* Cabecera Superior Estilo Referencia con Inicial y Nombre */}
-      <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-[#090A0E]/92 backdrop-blur-xl">
+      {/* Cabecera Superior */}
+      <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#090A0E]/92 backdrop-blur-xl">
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-9 w-9 rounded-full border border-white/15 bg-[#151820] flex items-center justify-center font-serif text-base text-zinc-200 shrink-0">
-              {avatarInitial}
-            </div>
+            {renderBrandCircle("h-9 w-9", "text-base")}
             <div className="min-w-0">
               <p className="text-xs sm:text-sm font-semibold tracking-[0.14em] text-zinc-100 truncate">
-                {displayTopName}
+                {displayTopName} {isChristmas ? "🎄" : ""}
               </p>
               <p className="text-[10px] uppercase tracking-[0.18em] text-zinc-400 truncate">
-                BARBER STUDIO RODRIGUEZ • BCV Bs. {Number(state.bcvRate).toFixed(2)}
+                BARBER STUDIO RODRIGUEZ • BCV Bs.{" "}
+                {Number(state.bcvRate).toFixed(2)}
               </p>
             </div>
           </div>
@@ -1059,7 +1123,7 @@ export default function App() {
               onClick={() => setMode("cliente")}
               className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition ${
                 mode === "cliente"
-                  ? "bg-[#232732] text-white border-white/20"
+                  ? palette.activePill
                   : "bg-[#111318] text-zinc-400 border-white/[0.07] hover:text-zinc-200"
               }`}
             >
@@ -1081,7 +1145,7 @@ export default function App() {
                 onClick={() => setMode("admin")}
                 className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition ${
                   mode === "admin"
-                    ? "bg-[#232732] text-white border-white/20"
+                    ? palette.activePill
                     : "bg-[#111318] text-zinc-400 border-white/[0.07] hover:text-zinc-200"
                 }`}
               >
@@ -1102,9 +1166,7 @@ export default function App() {
                     key={key}
                     onClick={() => setAdminTab(key)}
                     className={`px-3.5 py-1.5 rounded-xl text-[11px] font-semibold tracking-wider shrink-0 transition ${
-                      active
-                        ? "bg-[#22252E] text-white border border-white/15 shadow"
-                        : "text-zinc-400 hover:text-zinc-200"
+                      active ? palette.activePill : "text-zinc-400 hover:text-zinc-200"
                     }`}
                   >
                     {label}
@@ -1119,7 +1181,6 @@ export default function App() {
       <main className="max-w-3xl mx-auto px-4 pt-5 space-y-5">
         {mode === "admin" ? (
           !adminUnlocked ? (
-            /* Teclado Numérico PIN Maestro */
             <section
               className={`${panelCard} p-6 max-w-xs mx-auto space-y-4 text-center`}
             >
@@ -1231,7 +1292,9 @@ export default function App() {
           ) : (
             <div className="space-y-4">
               {isConfirmBlocked && (
-                <div className={`${subCard} p-3.5 border-rose-400/35 text-xs flex flex-wrap items-center justify-between gap-2`}>
+                <div
+                  className={`${subCard} p-3.5 border-rose-400/35 text-xs flex flex-wrap items-center justify-between gap-2`}
+                >
                   <span>
                     <b>Bloqueo activo:</b> No se ha liquidado la comisión del{" "}
                     {commRate}% (${commissionDueUSD.toFixed(2)}) del día{" "}
@@ -1239,7 +1302,7 @@ export default function App() {
                   </span>
                   <button
                     onClick={() => setAdminTab("comisiones")}
-                    className="px-3 py-1.5 rounded-xl font-bold bg-amber-300 text-zinc-950"
+                    className={`px-3 py-1.5 rounded-xl font-bold ${palette.primaryBtn}`}
                   >
                     Ir a Comisiones
                   </button>
@@ -1257,7 +1320,7 @@ export default function App() {
                   </div>
                   <div className={`${panelCard} p-4`}>
                     <p className="text-zinc-400">Fiados Pendientes</p>
-                    <p className="text-base font-bold text-amber-300 mt-1">
+                    <p className={`text-base font-bold ${palette.accentText} mt-1`}>
                       ${pendingFiadosUSD.toFixed(2)}
                     </p>
                     <p className="text-zinc-400">
@@ -1271,9 +1334,9 @@ export default function App() {
                     </p>
                     <p className="text-zinc-400">Bloques 30m</p>
                   </div>
-                  <div className={`${panelCard} p-4 border-amber-300/25`}>
-                    <p className="text-amber-300">Comisión ({commRate}%)</p>
-                    <p className="text-base font-bold text-amber-300 mt-1">
+                  <div className={`${panelCard} p-4`}>
+                    <p className={palette.accentText}>Comisión ({commRate}%)</p>
+                    <p className={`text-base font-bold ${palette.accentText} mt-1`}>
                       ${commissionDueUSD.toFixed(2)}
                     </p>
                     <p className="text-zinc-400">
@@ -1311,10 +1374,7 @@ export default function App() {
                       </div>
                     ) : (
                       state.appointments.map((a) => (
-                        <div
-                          key={a.id}
-                          className={`${panelCard} p-4 space-y-2`}
-                        >
+                        <div key={a.id} className={`${panelCard} p-4 space-y-2`}>
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                               <p className="font-bold text-white">
@@ -1322,7 +1382,7 @@ export default function App() {
                               </p>
                               <p className="text-zinc-400">
                                 {a.date} • {a.time} •{" "}
-                                <span className="text-amber-300 font-semibold">
+                                <span className={`font-semibold ${palette.accentText}`}>
                                   {a.status}
                                 </span>
                               </p>
@@ -1448,7 +1508,7 @@ export default function App() {
                           ),
                         }))
                       }
-                      className="px-4 py-2 rounded-xl font-bold bg-amber-300 text-zinc-950"
+                      className={`px-4 py-2 rounded-xl font-bold ${palette.primaryBtn}`}
                     >
                       Guardar Horario Base
                     </button>
@@ -1517,7 +1577,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={syncBcvManual}
-                        className="px-4 py-2 rounded-xl font-bold bg-amber-300 text-zinc-950"
+                        className={`px-4 py-2 rounded-xl font-bold ${palette.primaryBtn}`}
                       >
                         Sincronizar / Guardar BCV
                       </button>
@@ -1542,7 +1602,7 @@ export default function App() {
                     </div>
                     <div className={`${panelCard} p-4`}>
                       <p className="text-zinc-400">Fiados Pendientes</p>
-                      <p className="text-base font-bold text-amber-300">
+                      <p className={`text-base font-bold ${palette.accentText}`}>
                         ${pendingFiadosUSD.toFixed(2)}
                       </p>
                       <p className="text-zinc-400">
@@ -1561,7 +1621,7 @@ export default function App() {
                       onClick={() => setFiadosView("pendientes")}
                       className={`px-3.5 py-1.5 rounded-xl font-semibold ${
                         fiadosView === "pendientes"
-                          ? "bg-[#22252E] text-white border border-white/15"
+                          ? palette.activePill
                           : "bg-[#13151B] text-zinc-400 border border-white/[0.07]"
                       }`}
                     >
@@ -1661,7 +1721,7 @@ export default function App() {
                         />
                         <button
                           type="submit"
-                          className="sm:col-span-3 py-2 rounded-xl font-bold bg-amber-300 text-zinc-950"
+                          className={`sm:col-span-3 py-2 rounded-xl font-bold ${palette.primaryBtn}`}
                         >
                           Agregar Fiado a Cliente
                         </button>
@@ -1686,7 +1746,7 @@ export default function App() {
                                 className={`w-full text-left p-4 rounded-2xl border flex items-center justify-between transition ${
                                   isSelected
                                     ? "bg-[#1F232E] border-amber-300/70"
-                                    : "bg-[#13151B]/90 border-white/[0.08] hover:border-white/20"
+                                    : `${subCard} hover:border-white/20`
                                 }`}
                               >
                                 <div>
@@ -1701,7 +1761,7 @@ export default function App() {
                                   </p>
                                 </div>
                                 <div className="text-right">
-                                  <p className="font-bold text-amber-300">
+                                  <p className={`font-bold ${palette.accentText}`}>
                                     Resta: ${c.remainingUSD.toFixed(2)}
                                   </p>
                                   <p className="text-zinc-400">
@@ -1715,10 +1775,12 @@ export default function App() {
                       </div>
 
                       {activeFiadoProfile && (
-                        <div className={`${panelCard} p-5 border-amber-300/30 space-y-3`}>
+                        <div className={`${panelCard} p-5 space-y-3`}>
                           <div className="flex items-center justify-between">
                             <div>
-                              <span className="text-[10px] uppercase tracking-wider text-amber-300">
+                              <span
+                                className={`text-[10px] uppercase tracking-wider ${palette.accentText}`}
+                              >
                                 Perfil de Cliente
                               </span>
                               <h3 className="text-base font-bold">
@@ -1726,8 +1788,9 @@ export default function App() {
                               </h3>
                             </div>
                             <div className="text-right">
-                              <p className="font-bold text-amber-300">
-                                Saldo: ${activeFiadoProfile.remainingUSD.toFixed(2)}
+                              <p className={`font-bold ${palette.accentText}`}>
+                                Saldo: $
+                                {activeFiadoProfile.remainingUSD.toFixed(2)}
                               </p>
                               <p className="text-zinc-400">
                                 Bs. {toBs(activeFiadoProfile.remainingUSD)}
@@ -1767,7 +1830,7 @@ export default function App() {
                                       false
                                     )
                                   }
-                                  className="px-4 py-2 rounded-xl font-bold bg-amber-300 text-zinc-950"
+                                  className={`px-4 py-2 rounded-xl font-bold ${palette.primaryBtn}`}
                                 >
                                   Registrar Abono
                                 </button>
@@ -1801,13 +1864,16 @@ export default function App() {
                                 >
                                   <div>
                                     <p className="font-semibold text-white">
-                                      {mv.type} — ${Number(mv.amountUSD).toFixed(2)}
+                                      {mv.type} — $
+                                      {Number(mv.amountUSD).toFixed(2)}
                                     </p>
                                     <p className="text-zinc-400">
                                       {mv.note} • {mv.date}
                                     </p>
                                   </div>
-                                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-amber-300">
+                                  <span
+                                    className={`text-[11px] px-2 py-0.5 rounded-full bg-white/10 ${palette.accentText}`}
+                                  >
                                     {rec.paid ? "Pagado" : "Abonado / Pendiente"}
                                   </span>
                                 </div>
@@ -1867,7 +1933,7 @@ export default function App() {
                       />
                       <input
                         type="text"
-                        placeholder="Mensaje (ej. ¡HASTA EL MOMENTO!🔥)"
+                        placeholder="Mensaje (ej. ¡HASTA EL MOMENTO! 🎄✨)"
                         value={cutForm.badge}
                         onChange={(e) =>
                           setCutForm({ ...cutForm, badge: e.target.value })
@@ -1911,7 +1977,8 @@ export default function App() {
                             id: "cut_" + Date.now(),
                             title: cutForm.title.trim(),
                             badge:
-                              cutForm.badge.trim() || "¡HASTA EL MOMENTO!🔥",
+                              cutForm.badge.trim() ||
+                              "¡HASTA EL MOMENTO! 🎄✨",
                             modelStyle:
                               cutForm.modelStyle.trim() || cutForm.title.trim(),
                             serviceId: cutForm.serviceId,
@@ -1929,7 +1996,7 @@ export default function App() {
                           }));
                           setCutForm((prev) => ({ ...prev, title: "", img: "" }));
                         }}
-                        className="px-4 py-2 rounded-xl font-bold bg-amber-300 text-zinc-950"
+                        className={`px-4 py-2 rounded-xl font-bold ${palette.primaryBtn}`}
                       >
                         Publicar Foto (24h)
                       </button>
@@ -2069,7 +2136,7 @@ export default function App() {
                     type="file"
                     accept=".json,.csv,application/json,text/csv"
                     onChange={handleImportFile}
-                    className="block w-full text-xs text-zinc-300 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-amber-300 file:text-zinc-950"
+                    className={`block w-full text-xs text-zinc-300 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold ${palette.primaryBtn}`}
                   />
                   {importStatus && (
                     <p className="text-emerald-300 font-medium">{importStatus}</p>
@@ -2079,7 +2146,7 @@ export default function App() {
 
               {adminTab === "comisiones" && (
                 <div className={`${panelCard} p-5 space-y-3 text-xs`}>
-                  <p className="font-bold text-sm text-amber-300">
+                  <p className={`font-bold text-sm ${palette.accentText}`}>
                     Comisión del Desarrollador ({commRate}% diario)
                   </p>
                   <p className="text-zinc-300">
@@ -2138,13 +2205,122 @@ export default function App() {
 
               {adminTab === "configuracion" && (
                 <div className="space-y-4 text-xs">
-                  <div className={`${panelCard} p-5 space-y-2`}>
+                  {/* Paleta de Colores + Navidad Guardable */}
+                  <div className={`${panelCard} p-5 space-y-3`}>
                     <p className="font-bold text-sm">
-                      Fondo de Pantalla (Foto de tu Barbería desde Galería)
+                      Paleta de Colores y Estilo (Se guarda automáticamente)
                     </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {Object.values(COLOR_PALETTES).map((pal) => {
+                        const active = state.paletteId === pal.id;
+                        return (
+                          <button
+                            key={pal.id}
+                            type="button"
+                            onClick={() => {
+                              setState((prev) => ({
+                                ...prev,
+                                paletteId: pal.id,
+                                activityHistory: appendLog(
+                                  prev,
+                                  "Configuración",
+                                  `Paleta cambiada y guardada: ${pal.label}`
+                                ),
+                              }));
+                              setConfigMsg(`Paleta "${pal.label}" guardada.`);
+                            }}
+                            className={`p-3 rounded-2xl border text-left font-semibold transition ${
+                              active
+                                ? palette.activePill
+                                : "bg-[#0D0F14] border-white/10 text-zinc-300 hover:border-white/25"
+                            }`}
+                          >
+                            {pal.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Logo de la Empresa + Fondo desde Galería */}
+                  <div className={`${panelCard} p-5 space-y-3`}>
+                    <p className="font-bold text-sm">
+                      Logo de la Empresa y Fondo de Pantalla desde Galería
+                    </p>
+
+                    <div className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#0D0F14] border border-white/10">
+                      <div className="flex items-center gap-3">
+                        {renderBrandCircle("h-11 w-11", "text-lg")}
+                        <div>
+                          <p className="font-semibold text-white">
+                            Logo para círculo inferior izquierdo
+                          </p>
+                          <p className="text-zinc-400">
+                            {state.companyLogo
+                              ? "Logo personalizado cargado"
+                              : "Mostrando inicial por defecto"}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex gap-1.5">
+                        <label
+                          className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer ${palette.primaryBtn}`}
+                        >
+                          Subir logo
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              const dataUrl = await readImageFileAsDataUrl(
+                                file,
+                                400,
+                                0.85
+                              );
+                              setState((prev) => ({
+                                ...prev,
+                                companyLogo: dataUrl,
+                                activityHistory: appendLog(
+                                  prev,
+                                  "Configuración",
+                                  "Logo de la empresa actualizado desde galería"
+                                ),
+                              }));
+                              setConfigMsg(
+                                "Logo de la empresa guardado para el círculo inferior izquierdo."
+                              );
+                            }}
+                          />
+                        </label>
+                        {state.companyLogo && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setState((prev) => ({
+                                ...prev,
+                                companyLogo: "",
+                                activityHistory: appendLog(
+                                  prev,
+                                  "Configuración",
+                                  "Logo de la empresa restablecido a inicial"
+                                ),
+                              }))
+                            }
+                            className="px-2.5 py-1.5 rounded-xl bg-white/10 text-zinc-300"
+                          >
+                            Quitar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
                     <label className="w-full p-3 rounded-2xl bg-[#0D0F14] border border-white/10 cursor-pointer flex items-center justify-between text-zinc-200">
-                      <span>Seleccionar foto de la barbería en tu galería</span>
-                      <span className="px-3 py-1 rounded-xl bg-amber-300 text-zinc-950 font-bold">
+                      <span>Seleccionar foto de fondo en tu galería</span>
+                      <span
+                        className={`px-3 py-1 rounded-xl font-bold ${palette.primaryBtn}`}
+                      >
                         Elegir foto
                       </span>
                       <input
@@ -2174,6 +2350,7 @@ export default function App() {
                     </label>
                   </div>
 
+                  {/* Datos bancarios modificables de la tienda + WhatsApp + PIN + % comisión */}
                   <div className={`${panelCard} p-5 space-y-3`}>
                     <p className="font-bold text-sm">
                       Datos Bancarios de la Tienda (Modificables)
@@ -2298,7 +2475,7 @@ export default function App() {
                         setNewPinInput("");
                         setConfigMsg("Configuración guardada correctamente.");
                       }}
-                      className="px-4 py-2 rounded-xl font-bold bg-amber-300 text-zinc-950"
+                      className={`px-4 py-2 rounded-xl font-bold ${palette.primaryBtn}`}
                     >
                       Guardar Configuración
                     </button>
@@ -2325,11 +2502,10 @@ export default function App() {
                   </div>
                   <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
                     {filteredLogs.map((log) => (
-                      <div
-                        key={log.id}
-                        className={`${subCard} p-3`}
-                      >
-                        <div className="flex items-center justify-between text-[11px] text-amber-300 font-semibold">
+                      <div key={log.id} className={`${subCard} p-3`}>
+                        <div
+                          className={`flex items-center justify-between text-[11px] font-semibold ${palette.accentText}`}
+                        >
                           <span>{log.module}</span>
                           <span className="text-zinc-400">{log.timestamp}</span>
                         </div>
@@ -2342,14 +2518,16 @@ export default function App() {
             </div>
           )
         ) : (
-          /* ================= VISTA CLIENTE CON TARJETAS SEPARADAS ================= */
+          /* ================= VISTA CLIENTE ================= */
           <>
             {navTab === "resumen" && (
               <>
                 <section className={`${panelCard} p-5 space-y-3`}>
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] uppercase tracking-[0.22em] text-zinc-400 font-semibold">
-                      BIENVENIDOS(AS)
+                      {isChristmas
+                        ? "FELIZ NAVIDAD • BIENVENIDOS(AS)"
+                        : "BIENVENIDOS(AS)"}
                     </span>
                     <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#1C1F28] text-zinc-300 border border-white/10">
                       {activeSession
@@ -2358,7 +2536,7 @@ export default function App() {
                     </span>
                   </div>
                   <h2 className="text-2xl font-serif font-normal text-white">
-                    Barber Studio Rodriguez
+                    Barber Studio Rodriguez {isChristmas ? "🎄" : ""}
                   </h2>
                   <div className="grid grid-cols-3 gap-2.5 pt-1 text-center">
                     <button
@@ -2375,9 +2553,11 @@ export default function App() {
                         setBookingStep(1);
                         setNavTab("citas");
                       }}
-                      className={`${subCard} p-3 border-amber-300/30 hover:border-amber-300/60`}
+                      className={`${subCard} p-3 hover:border-white/20`}
                     >
-                      <p className="text-xs font-bold text-amber-300">Agendar</p>
+                      <p className={`text-xs font-bold ${palette.accentText}`}>
+                        Agendar
+                      </p>
                       <p className="text-[11px] text-zinc-400">Paso a paso</p>
                     </button>
                     <button
@@ -2395,8 +2575,11 @@ export default function App() {
                 {activeDailyCuts.length > 0 && (
                   <section className={`${panelCard} p-5 space-y-3`}>
                     <div className="flex items-center justify-between">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                        {activeDailyCuts[0].badge || "¡HASTA EL MOMENTO!🔥"}
+                      <h3
+                        className={`text-xs font-bold uppercase tracking-wider ${palette.accentText}`}
+                      >
+                        {activeDailyCuts[0].badge ||
+                          "¡HASTA EL MOMENTO! 🎄✨"}
                       </h3>
                       <span className="text-[11px] text-zinc-400">
                         Vigente 24h • Toca para elegir modelo
@@ -2423,7 +2606,9 @@ export default function App() {
                             className="h-36 w-full object-cover"
                           />
                           <div className="p-3 space-y-1">
-                            <span className="inline-block text-[10px] px-2 py-0.5 rounded-full bg-amber-300/15 text-amber-300 font-semibold">
+                            <span
+                              className={`inline-block text-[10px] px-2 py-0.5 rounded-full border font-semibold ${palette.badgeSoft}`}
+                            >
                               {cut.badge}
                             </span>
                             <p className="text-xs font-bold text-white">
@@ -2445,13 +2630,10 @@ export default function App() {
                   </h3>
                   <div className="space-y-2">
                     {state.reviews.map((r) => (
-                      <div
-                        key={r.id}
-                        className={`${subCard} p-3 text-xs`}
-                      >
+                      <div key={r.id} className={`${subCard} p-3 text-xs`}>
                         <div className="flex justify-between font-semibold">
                           <span>{r.author}</span>
-                          <span className="text-amber-300">
+                          <span className={palette.accentText}>
                             {"★".repeat(r.rating)}
                           </span>
                         </div>
@@ -2526,7 +2708,7 @@ export default function App() {
                   >
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-sm">{s.name}</span>
-                      <span className="font-bold text-amber-300">
+                      <span className={`font-bold ${palette.accentText}`}>
                         ${s.priceUSD} • Bs. {toBs(s.priceUSD)}
                       </span>
                     </div>
@@ -2538,8 +2720,9 @@ export default function App() {
 
             {navTab === "citas" && (
               <div className="space-y-4 text-xs">
-                {/* Tarjeta 1: Encabezado del paso */}
-                <section className={`${panelCard} p-4 flex items-center justify-between`}>
+                <section
+                  className={`${panelCard} p-4 flex items-center justify-between`}
+                >
                   <div>
                     <p className="text-[10px] uppercase tracking-[0.2em] text-zinc-400">
                       PASO {bookingStep} DE 3
@@ -2550,7 +2733,9 @@ export default function App() {
                       {bookingStep === 3 && "Autopago y WhatsApp"}
                     </h2>
                   </div>
-                  <span className="px-2.5 py-1 rounded-xl bg-[#1C1F28] border border-white/10 text-amber-300 font-semibold">
+                  <span
+                    className={`px-2.5 py-1 rounded-xl border font-semibold ${palette.badgeSoft}`}
+                  >
                     {bookingStep === 1 && "Servicio y Fecha"}
                     {bookingStep === 2 && "Bloques 30m"}
                     {bookingStep === 3 && "Confirmación"}
@@ -2559,7 +2744,6 @@ export default function App() {
 
                 {bookingStep === 1 && (
                   <>
-                    {/* Tarjeta 2: Servicios independientes */}
                     <section className="space-y-2.5">
                       {state.services.map((s) => {
                         const active = booking.serviceId === s.id;
@@ -2573,7 +2757,7 @@ export default function App() {
                             className={`w-full text-left p-4 rounded-3xl border flex items-center justify-between transition ${
                               active
                                 ? "bg-[#1B1E27] border-amber-300/70"
-                                : "bg-[#13151B]/90 border-white/[0.08] hover:border-white/20"
+                                : `${panelCard} hover:border-white/20`
                             }`}
                           >
                             <div>
@@ -2582,7 +2766,7 @@ export default function App() {
                               </p>
                               <p className="text-zinc-400 mt-0.5">{s.desc}</p>
                             </div>
-                            <span className="font-bold text-amber-300 ml-3">
+                            <span className={`font-bold ${palette.accentText} ml-3`}>
                               ${s.priceUSD}
                             </span>
                           </button>
@@ -2590,7 +2774,6 @@ export default function App() {
                       })}
                     </section>
 
-                    {/* Tarjeta 3: Calendario separado */}
                     <section className={`${panelCard} p-4 space-y-3`}>
                       <div className="flex items-center justify-between">
                         <p className="font-semibold text-zinc-200">
@@ -2641,7 +2824,7 @@ export default function App() {
                             onClick={() => setSelectedDay(day)}
                             className={`py-2 rounded-xl font-semibold ${
                               day === selectedDay
-                                ? "bg-amber-300 text-zinc-950"
+                                ? palette.primaryBtn
                                 : "bg-[#171A21] border border-white/[0.07]"
                             }`}
                           >
@@ -2654,7 +2837,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setBookingStep(2)}
-                      className="w-full py-3.5 rounded-2xl font-bold bg-amber-300 text-zinc-950 shadow-lg"
+                      className={`w-full py-3.5 rounded-2xl font-bold shadow-lg ${palette.primaryBtn}`}
                     >
                       Siguiente: elegir horario →
                     </button>
@@ -2663,14 +2846,16 @@ export default function App() {
 
                 {bookingStep === 2 && (
                   <>
-                    <section className={`${panelCard} p-4 flex items-center justify-between`}>
+                    <section
+                      className={`${panelCard} p-4 flex items-center justify-between`}
+                    >
                       <span>
                         <b>{selectedServiceObj?.name}</b> • {selectedDateStr}
                       </span>
                       <button
                         type="button"
                         onClick={() => setBookingStep(1)}
-                        className="text-amber-300 underline"
+                        className={`${palette.accentText} underline`}
                       >
                         Cambiar
                       </button>
@@ -2718,7 +2903,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setBookingStep(3)}
-                        className="flex-1 py-3 rounded-2xl font-bold bg-amber-300 text-zinc-950"
+                        className={`flex-1 py-3 rounded-2xl font-bold ${palette.primaryBtn}`}
                       >
                         Continuar al Autopago ({booking.time}) →
                       </button>
@@ -2795,7 +2980,7 @@ export default function App() {
                             ? `Captura lista: ${booking.receiptName}`
                             : "Adjuntar captura de pantalla del pago"}
                         </span>
-                        <span className="text-amber-300 font-semibold">
+                        <span className={`${palette.accentText} font-semibold`}>
                           Subir foto
                         </span>
                         <input
@@ -2840,7 +3025,7 @@ export default function App() {
                       </button>
                       <button
                         type="submit"
-                        className="flex-1 py-3 rounded-2xl font-bold bg-amber-300 text-zinc-950"
+                        className={`flex-1 py-3 rounded-2xl font-bold ${palette.primaryBtn}`}
                       >
                         Registrar Autopago y Preparar WhatsApp
                       </button>
@@ -2849,7 +3034,9 @@ export default function App() {
                 )}
 
                 {bookingMsg && (
-                  <div className={`${panelCard} p-4 border-emerald-400/35 space-y-2`}>
+                  <div
+                    className={`${panelCard} p-4 border-emerald-400/35 space-y-2`}
+                  >
                     <p className="text-emerald-200 font-medium">{bookingMsg}</p>
                     {lastWhatsappUrl && (
                       <a
@@ -2885,7 +3072,7 @@ export default function App() {
                         />
                         <div className="p-3 space-y-1">
                           <p className="text-xs font-bold">{p.name}</p>
-                          <p className="text-xs font-bold text-amber-300">
+                          <p className={`text-xs font-bold ${palette.accentText}`}>
                             ${p.priceUSD} • Bs. {toBs(p.priceUSD)}
                           </p>
                         </div>
@@ -2903,7 +3090,9 @@ export default function App() {
                 </div>
 
                 {cartItems.length > 0 && (
-                  <div className={`${panelCard} p-3.5 border-amber-300/30 flex items-center justify-between text-xs`}>
+                  <div
+                    className={`${panelCard} p-3.5 flex items-center justify-between text-xs`}
+                  >
                     <span>
                       Subtotal: ${cartTotalUSD.toFixed(2)} (Bs.{" "}
                       {toBs(cartTotalUSD)})
@@ -2921,7 +3110,7 @@ export default function App() {
                         setCart({});
                         setOrderMsg("Pedido apartado para retirar.");
                       }}
-                      className="px-4 py-2 rounded-xl font-bold bg-amber-300 text-zinc-950"
+                      className={`px-4 py-2 rounded-xl font-bold ${palette.primaryBtn}`}
                     >
                       Apartar
                     </button>
@@ -3008,7 +3197,7 @@ export default function App() {
                       />
                       <button
                         type="submit"
-                        className="px-4 py-2.5 rounded-xl font-bold bg-amber-300 text-zinc-950"
+                        className={`px-4 py-2.5 rounded-xl font-bold ${palette.primaryBtn}`}
                       >
                         Entrar
                       </button>
@@ -3031,7 +3220,7 @@ export default function App() {
             <button
               onClick={() => setNavTab("servicios")}
               className={`py-2 rounded-2xl flex flex-col items-center gap-0.5 text-[10px] font-semibold ${
-                navTab === "servicios" ? "text-amber-300" : "text-zinc-400"
+                navTab === "servicios" ? palette.accentText : "text-zinc-400"
               }`}
             >
               <span className="text-sm">✂️</span>
@@ -3044,7 +3233,7 @@ export default function App() {
                 setNavTab("citas");
               }}
               className={`py-2 rounded-2xl flex flex-col items-center gap-0.5 text-[10px] font-semibold ${
-                navTab === "citas" ? "text-amber-300" : "text-zinc-400"
+                navTab === "citas" ? palette.accentText : "text-zinc-400"
               }`}
             >
               <span className="text-sm">📅</span>
@@ -3055,18 +3244,20 @@ export default function App() {
               onClick={() => setNavTab("resumen")}
               className={`-mt-5 py-2.5 px-2 rounded-2xl flex flex-col items-center justify-center font-extrabold shadow-xl transition ${
                 navTab === "resumen"
-                  ? "bg-amber-300 text-zinc-950 scale-105"
+                  ? `${palette.primaryBtn} scale-105`
                   : "bg-white text-zinc-950 hover:scale-105"
               }`}
             >
-              <span className="text-base leading-none">⚡</span>
+              <span className="text-base leading-none">
+                {isChristmas ? "🎄" : "⚡"}
+              </span>
               <span className="text-[10px] mt-0.5">Resumen</span>
             </button>
 
             <button
               onClick={() => setNavTab("productos")}
               className={`py-2 rounded-2xl flex flex-col items-center gap-0.5 text-[10px] font-semibold ${
-                navTab === "productos" ? "text-amber-300" : "text-zinc-400"
+                navTab === "productos" ? palette.accentText : "text-zinc-400"
               }`}
             >
               <span className="text-sm">🧴</span>
@@ -3076,7 +3267,7 @@ export default function App() {
             <button
               onClick={() => setNavTab("perfil")}
               className={`py-2 rounded-2xl flex flex-col items-center gap-0.5 text-[10px] font-semibold ${
-                navTab === "perfil" ? "text-amber-300" : "text-zinc-400"
+                navTab === "perfil" ? palette.accentText : "text-zinc-400"
               }`}
             >
               <span className="text-sm">👤</span>
@@ -3086,8 +3277,13 @@ export default function App() {
         </nav>
       )}
 
-      <footer className="max-w-3xl mx-auto px-4 pt-8 pb-4 text-center text-xs text-zinc-500">
-        Desarrollado por Swuit_Web
+      {/* Pie Inferior con Círculo (Logo o Inicial) + Nombre */}
+      <footer className="max-w-3xl mx-auto px-4 pt-6 pb-4 flex items-center justify-center gap-2.5 text-xs text-zinc-400">
+        {renderBrandCircle("h-7 w-7", "text-xs")}
+        <span>
+          Barber Studio Rodriguez {isChristmas ? "• Navidad 🎄 " : ""}•
+          Desarrollado por Swuit_Web
+        </span>
       </footer>
     </div>
   );
