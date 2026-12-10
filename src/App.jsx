@@ -134,7 +134,7 @@ const INITIAL_SERVICES = [
     priceUSD: 8,
     durationMin: 30,
     desc: "Degradado limpio, tijera o máquina y acabado profesional.",
-    img: "",
+    img: "https://images.unsplash.com/photo-1622286342621-4bd786c2447c?auto=format&fit=crop&w=600&q=80",
   },
   {
     id: "s2",
@@ -142,7 +142,7 @@ const INITIAL_SERVICES = [
     priceUSD: 5,
     durationMin: 30,
     desc: "Diseño de barba, contornos definidos a navaja y aceite hidratante.",
-    img: "",
+    img: "https://images.unsplash.com/photo-1599351431202-1e0f0137899a?auto=format&fit=crop&w=600&q=80",
   },
   {
     id: "s3",
@@ -150,7 +150,7 @@ const INITIAL_SERVICES = [
     priceUSD: 3,
     durationMin: 15,
     desc: "Perfilado, limpieza y simetría natural a navaja o pinza.",
-    img: "",
+    img: "https://images.unsplash.com/photo-1503951914875-452162b0f3f1?auto=format&fit=crop&w=600&q=80",
   },
   {
     id: "s4",
@@ -158,7 +158,7 @@ const INITIAL_SERVICES = [
     priceUSD: 12,
     durationMin: 60,
     desc: "Corte completo, perfilado a navaja, toalla caliente e hidratación.",
-    img: "",
+    img: "https://images.unsplash.com/photo-1621605815971-fbc98d665033?auto=format&fit=crop&w=600&q=80",
   },
   {
     id: "s5",
@@ -196,6 +196,12 @@ const INITIAL_FEATURED_CUTS = [
     name: "Clásico Tijera & Barba",
     serviceId: "s4",
     img: "https://images.unsplash.com/photo-1503951914875-452162b0f3f1?auto=format&fit=crop&w=600&q=80",
+  },
+  {
+    id: "fc4",
+    name: "Crop Francés + Perfilado",
+    serviceId: "s1",
+    img: "https://images.unsplash.com/photo-1621605815971-fbc98d665033?auto=format&fit=crop&w=600&q=80",
   },
 ];
 
@@ -291,6 +297,33 @@ const SNOWFLAKES = [
   { id: 7, left: "74%", size: "18px", duration: "11.5s", delay: "-7s", drift: "-14px" },
   { id: 8, left: "84%", size: "16px", duration: "9.8s", delay: "-2.5s", drift: "15px" },
   { id: 9, left: "92%", size: "17px", duration: "12.5s", delay: "-5.5s", drift: "-16px" },
+];
+
+const TOUR_STEPS = [
+  {
+    id: "tour_servicios",
+    icon: "✂️",
+    title: "Servicios y precios editables",
+    desc: "Aquí ves cada servicio y promoción. Toca su precio para modificarlo en el momento y toca 'Reservar' para ir a tu turno.",
+  },
+  {
+    id: "tour_galeria",
+    icon: "📷",
+    title: "Fotos desde tu galería",
+    desc: "Cada tarjeta vertical tiene el nombre arriba y abajo su foto. Toca el botón de galería para cargar una imagen desde tu teléfono o agregar nuevos servicios (+1, +2...).",
+  },
+  {
+    id: "tour_publicidad",
+    icon: "🎄",
+    title: "Publicidades y cortes del día",
+    desc: "Desliza horizontalmente para ver promociones, cortes vigentes por 24 horas y reseñas sin alargar demasiado la pantalla hacia abajo.",
+  },
+  {
+    id: "tour_ajustes",
+    icon: "⚙️",
+    title: "Configuración y acceso rápido",
+    desc: "Desde aquí puedes cambiar la paleta Liquid Glass, subir logo o fondo, y usar la barra inferior para pasar a Citas, Productos o Perfil.",
+  },
 ];
 
 const getDayKey = (ts = Date.now()) => {
@@ -601,7 +634,28 @@ export default function App() {
 
   const [now, setNow] = useState(Date.now());
   const [mode, setMode] = useState("cliente");
-  const [navTab, setNavTab] = useState("resumen");
+
+  // Flujo progresivo paso a paso:
+  // "entrada" -> Primera página exclusiva (captación y bienvenida)
+  // "servicios_promo" -> Segunda página: Servicios, publicidades, íconos, configuraciones y mini tutorial guiado
+  // "citas", "productos", "perfil" -> Resto de vistas existentes
+  const [navTab, setNavTab] = useState("entrada");
+
+  // Mini tutorial paso a paso (uno por uno, con Siguiente y Omitir)
+  const [tutorialIndex, setTutorialIndex] = useState(0);
+  const [tutorialSkipped, setTutorialSkipped] = useState(false);
+
+  // Panel rápido de configuración de íconos/apariencia dentro de la página de servicios y publicidades
+  const [showQuickConfig, setShowQuickConfig] = useState(false);
+
+  // Agregar nuevo servicio (+1, +2...) desde la vista de servicios
+  const [extraServiceForm, setExtraServiceForm] = useState({
+    name: "",
+    priceUSD: "",
+    desc: "",
+    img: "",
+  });
+  const [showAddServiceBox, setShowAddServiceBox] = useState(false);
 
   // Estados para edición rápida de precios en servicios y cortes destacados
   const [editingPriceId, setEditingPriceId] = useState(null);
@@ -1070,6 +1124,37 @@ export default function App() {
     });
   };
 
+  const handleAddExtraService = (e) => {
+    e.preventDefault();
+    const cleanName = extraServiceForm.name.trim();
+    const priceVal = parseFloat(extraServiceForm.priceUSD);
+    if (!cleanName || isNaN(priceVal) || priceVal < 0) return;
+
+    const newSrv = {
+      id: "srv_extra_" + Date.now(),
+      name: cleanName,
+      priceUSD: priceVal,
+      durationMin: 30,
+      desc:
+        extraServiceForm.desc.trim() ||
+        "Servicio adicional agregado por la barbería.",
+      img: extraServiceForm.img || "",
+    };
+
+    setState((prev) => ({
+      ...prev,
+      services: [...prev.services, newSrv],
+      activityHistory: appendLog(
+        prev,
+        "Servicios",
+        `Nuevo servicio agregado (+1): ${newSrv.name} ($${newSrv.priceUSD})`
+      ),
+    }));
+
+    setExtraServiceForm({ name: "", priceUSD: "", desc: "", img: "" });
+    setShowAddServiceBox(false);
+  };
+
   const handleUpdateFeaturedCutPhoto = async (cutId, file) => {
     if (!file) return;
     const dataUrl = await readImageFileAsDataUrl(file, 900, 0.82);
@@ -1081,7 +1166,7 @@ export default function App() {
       activityHistory: appendLog(
         prev,
         "Cortes",
-        `Foto actualizada desde galería en tarjeta principal (${cutId})`
+        `Foto actualizada desde galería en tarjeta vertical (${cutId})`
       ),
     }));
   };
@@ -1158,7 +1243,7 @@ export default function App() {
     );
   };
 
-  const handleVerifyLogin = (e) => {
+  const handleVerifyLoginAndAdvance = (e) => {
     e.preventDefault();
     const cleanName = authForm.name.trim();
     const cleanPhone = authForm.phone.trim();
@@ -1166,7 +1251,7 @@ export default function App() {
 
     if (!cleanName || phoneDigits.length < 7) {
       setAuthNotice(
-        "Completa tu nombre y apellido y tu número de celular para registrarte."
+        "Completa tu nombre y apellido y tu número de celular para continuar al siguiente paso."
       );
       return;
     }
@@ -1196,7 +1281,9 @@ export default function App() {
       };
     });
     setAuthNotice("");
-    setNavTab("resumen");
+    setTutorialSkipped(false);
+    setTutorialIndex(0);
+    setNavTab("servicios_promo");
   };
 
   const daySlots = useMemo(
@@ -1820,6 +1907,7 @@ export default function App() {
   );
 
   const featuredCutsList = state.featuredCuts || INITIAL_FEATURED_CUTS;
+  const currentTourStep = TOUR_STEPS[tutorialIndex] || TOUR_STEPS[0];
 
   return (
     <div
@@ -3084,7 +3172,6 @@ export default function App() {
 
               {adminTab === "catalogo" && (
                 <div className="space-y-4 text-xs">
-                  {/* Editor rápido de servicios, precios y fotos desde galería */}
                   <div className={`${panelCard} p-5 space-y-3`}>
                     <p className="font-bold text-sm text-white">
                       Servicios Principales (Precios Modificables y Fotos de Galería)
@@ -3131,12 +3218,11 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Editor de las 3 tarjetas principales de cortes */}
                   <div className={`${panelCard} p-5 space-y-3`}>
                     <p className="font-bold text-sm text-white">
-                      3 Tarjetas Principales de Cortes (Nombre arriba • Foto abajo)
+                      Tarjetas Verticales de Cortes (Nombre arriba • Foto abajo)
                     </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                       {featuredCutsList.map((fc) => (
                         <div key={fc.id} className={`${subCard} p-3 space-y-2`}>
                           <input
@@ -3801,133 +3887,468 @@ export default function App() {
           )
         ) : (
           <>
-            {navTab === "resumen" && (
-              <>
-                {/* 1. CAPTACIÓN DE DATOS / BIENVENIDA PRINCIPAL */}
-                <section className={`${panelCard} p-5 space-y-3.5`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] uppercase tracking-[0.22em] text-zinc-300 font-semibold">
-                      {isChristmas
-                        ? "FELIZ NAVIDAD • BIENVENIDOS(AS)"
-                        : "BIENVENIDOS(AS)"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setNavTab("perfil")}
-                      className="text-[11px] px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-zinc-100 border border-white/20 backdrop-blur-md transition"
-                    >
-                      {activeSession
-                        ? `${activeSession.name} · ${sessionClock}`
-                        : "Registrar / Iniciar sesión"}
-                    </button>
-                  </div>
+            {/* PASO 1: PRIMERA PÁGINA EXCLUSIVA (SOLO ESTA PÁGINA AL ENTRAR) */}
+            {navTab === "entrada" && (
+              <section className={`${panelCard} p-6 max-w-md mx-auto space-y-5`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] uppercase tracking-[0.22em] text-amber-300 font-semibold">
+                    PASO 1 DE 2 • BIENVENIDA
+                  </span>
+                  <span className="text-[11px] px-3 py-1 rounded-full bg-white/10 border border-white/20 text-zinc-200">
+                    {activeSession ? `Sesión ${sessionClock}` : "Registro"}
+                  </span>
+                </div>
 
-                  <div className="relative inline-flex items-center gap-2 pt-0.5">
+                <div className="space-y-2">
+                  <div className="relative inline-flex items-center gap-2">
                     {isChristmas && (
                       <SantaHat className="w-6 h-4 -top-2.5 -left-1 -rotate-12 pointer-events-none absolute" />
                     )}
-                    <h2 className="text-2xl font-serif font-normal text-white">
+                    <h2 className="text-2xl sm:text-3xl font-serif font-normal text-white">
                       Barber Studio Rodriguez {isChristmas ? "🎄" : ""}
                     </h2>
                   </div>
+                  <p className="text-xs text-zinc-300 leading-relaxed">
+                    Completa tus datos para comenzar. Al avanzar pasarás a la
+                    página de servicios, publicidades y guía paso a paso.
+                  </p>
+                </div>
 
-                  {/* Captación rápida en línea si aún no ha iniciado sesión */}
-                  {!activeSession && (
-                    <form
-                      onSubmit={handleVerifyLogin}
-                      className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-xs"
+                <form
+                  onSubmit={handleVerifyLoginAndAdvance}
+                  className="space-y-3 text-xs"
+                >
+                  <input
+                    type="text"
+                    placeholder="Nombre y apellido"
+                    value={authForm.name}
+                    onChange={(e) =>
+                      setAuthForm({ ...authForm, name: e.target.value })
+                    }
+                    className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-white/20 backdrop-blur-md text-white placeholder:text-zinc-400"
+                  />
+                  <input
+                    type="tel"
+                    placeholder="Número de celular (ej. 04120000000)"
+                    value={authForm.phone}
+                    onChange={(e) =>
+                      setAuthForm({ ...authForm, phone: e.target.value })
+                    }
+                    className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-white/20 backdrop-blur-md text-white placeholder:text-zinc-400"
+                  />
+                  <input
+                    type="email"
+                    placeholder="Correo (opcional)"
+                    value={authForm.email}
+                    onChange={(e) =>
+                      setAuthForm({ ...authForm, email: e.target.value })
+                    }
+                    className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-white/20 backdrop-blur-md text-white placeholder:text-zinc-400"
+                  />
+
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleSendCode}
+                      className="px-3.5 py-2.5 rounded-2xl font-semibold bg-white/10 hover:bg-white/20 border border-white/20"
                     >
-                      <input
-                        type="text"
-                        placeholder="Tu nombre y apellido"
-                        value={authForm.name}
-                        onChange={(e) =>
-                          setAuthForm({ ...authForm, name: e.target.value })
-                        }
-                        className="px-3.5 py-2.5 rounded-2xl bg-black/35 border border-white/20 backdrop-blur-md text-white placeholder:text-zinc-400"
-                      />
-                      <input
-                        type="tel"
-                        placeholder="Celular (ej. 0412...)"
-                        value={authForm.phone}
-                        onChange={(e) =>
-                          setAuthForm({ ...authForm, phone: e.target.value })
-                        }
-                        className="px-3.5 py-2.5 rounded-2xl bg-black/35 border border-white/20 backdrop-blur-md text-white placeholder:text-zinc-400"
-                      />
-                      <button
-                        type="submit"
-                        className={`py-2.5 px-4 rounded-2xl font-bold ${palette.primaryBtn}`}
-                      >
-                        Guardar mis datos →
-                      </button>
-                    </form>
+                      Código opcional
+                    </button>
+                    <input
+                      type="text"
+                      placeholder="Código (opcional)"
+                      value={codeInput}
+                      onChange={(e) => setCodeInput(e.target.value)}
+                      className="flex-1 min-w-[120px] px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/20"
+                    />
+                  </div>
+
+                  {authNotice && (
+                    <p className="text-amber-200">{authNotice}</p>
                   )}
 
-                  <div className="grid grid-cols-3 gap-2.5 pt-1 text-center">
-                    <button
-                      onClick={() => setNavTab("servicios")}
-                      className={`${subCard} p-3 hover:border-white/35 transition`}
-                    >
-                      <p className="text-xs font-bold">Servicios</p>
-                      <p className="text-[11px] text-zinc-300">
-                        {state.services.length} opciones
-                      </p>
-                    </button>
-                    <button
-                      onClick={() => {
-                        setBookingStep(1);
-                        setNavTab("citas");
-                      }}
-                      className={`${subCard} p-3 hover:border-amber-300/45 transition`}
-                    >
-                      <p className={`text-xs font-bold ${palette.accentText}`}>
-                        Agendar
-                      </p>
-                      <p className="text-[11px] text-zinc-300">Paso a paso</p>
-                    </button>
-                    <button
-                      onClick={() => setNavTab("productos")}
-                      className={`${subCard} p-3 hover:border-white/35 transition`}
-                    >
-                      <p className="text-xs font-bold">Productos</p>
-                      <p className="text-[11px] text-zinc-300">
-                        {state.products.length} items
-                      </p>
-                    </button>
+                  <button
+                    type="submit"
+                    className={`w-full py-3.5 rounded-2xl font-extrabold text-xs tracking-wide ${palette.primaryBtn}`}
+                  >
+                    Continuar a Servicios y Publicidades →
+                  </button>
+                </form>
+
+                <div className="pt-2 border-t border-white/15 flex items-center justify-between text-xs">
+                  <span className="text-zinc-300">
+                    {activeSession
+                      ? `Listo como ${activeSession.name}`
+                      : "¿Solo quieres ver sin registrar aún?"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTutorialSkipped(false);
+                      setTutorialIndex(0);
+                      setNavTab("servicios_promo");
+                    }}
+                    className={`${palette.accentText} font-bold underline`}
+                  >
+                    Ir al Paso 2 →
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {/* PASO 2: PÁGINA DE SERVICIOS, PUBLICIDADES, ÍCONOS, CONFIGURACIONES Y MINI TUTORIAL */}
+            {navTab === "servicios_promo" && (
+              <div className="space-y-5">
+                {/* Barra de estado + Íconos de acción y configuraciones */}
+                <section className={`${panelCard} p-4 space-y-3`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setNavTab("entrada")}
+                        className="px-3 py-1.5 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/20 border border-white/20"
+                      >
+                        ← Paso 1
+                      </button>
+                      <div>
+                        <span className="text-[10px] uppercase tracking-[0.2em] text-amber-300 font-semibold block">
+                          PASO 2 • SERVICIOS Y PUBLICIDADES
+                        </span>
+                        <p className="text-xs text-zinc-200 font-semibold">
+                          {activeSession
+                            ? `${activeSession.name} (${sessionClock})`
+                            : "Visitante"}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Íconos rápidos de funciones y configuraciones */}
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTutorialSkipped(false);
+                          setTutorialIndex(0);
+                        }}
+                        title="Ver mini tutorial paso a paso"
+                        className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 font-semibold"
+                      >
+                        💡 Guía
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddServiceBox((v) => !v)}
+                        title="Agregar más servicios (+1, +2...)"
+                        className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 font-semibold"
+                      >
+                        + Servicio
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowQuickConfig((v) => !v)}
+                        title="Configuraciones rápidas de tema y fondo"
+                        className={`px-3 py-1.5 rounded-full font-bold ${
+                          showQuickConfig ? palette.activePill : "bg-white/10 border border-white/20"
+                        }`}
+                      >
+                        ⚙️ Ajustes
+                      </button>
+                    </div>
                   </div>
+
+                  {/* Mini tutorial guiado uno a uno con Omitir y Siguiente */}
+                  {!tutorialSkipped && (
+                    <div className="rounded-2xl border border-amber-300/45 bg-gradient-to-r from-rose-500/15 via-amber-400/10 to-emerald-500/15 backdrop-blur-xl p-4 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] uppercase tracking-[0.2em] text-amber-300 font-bold">
+                          MINI TUTORIAL • {tutorialIndex + 1} DE {TOUR_STEPS.length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setTutorialSkipped(true)}
+                          className="text-[11px] px-2.5 py-0.5 rounded-full bg-black/40 hover:bg-black/60 border border-white/20 text-zinc-200 font-semibold"
+                        >
+                          Omitir
+                        </button>
+                      </div>
+                      <div className="flex items-start gap-3">
+                        <span className="text-2xl leading-none shrink-0">
+                          {currentTourStep.icon}
+                        </span>
+                        <div className="space-y-1">
+                          <p className="text-sm font-bold text-white">
+                            {currentTourStep.title}
+                          </p>
+                          <p className="text-xs text-zinc-200 leading-relaxed">
+                            {currentTourStep.desc}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between pt-1">
+                        <button
+                          type="button"
+                          disabled={tutorialIndex === 0}
+                          onClick={() =>
+                            setTutorialIndex((i) => Math.max(0, i - 1))
+                          }
+                          className="px-3 py-1 rounded-full text-[11px] font-semibold bg-white/10 border border-white/15 disabled:opacity-40"
+                        >
+                          ← Anterior
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (tutorialIndex + 1 < TOUR_STEPS.length) {
+                              setTutorialIndex((i) => i + 1);
+                            } else {
+                              setTutorialSkipped(true);
+                            }
+                          }}
+                          className={`px-4 py-1.5 rounded-full text-[11px] font-bold ${palette.primaryBtn}`}
+                        >
+                          {tutorialIndex + 1 < TOUR_STEPS.length
+                            ? "Siguiente →"
+                            : "Entendido ✓"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Configuraciones rápidas desplegables */}
+                  {showQuickConfig && (
+                    <div className={`${subCard} p-3.5 space-y-2.5 text-xs`}>
+                      <p className="font-bold text-white">
+                        Configuración rápida de apariencia
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {Object.values(COLOR_PALETTES).map((pal) => (
+                          <button
+                            key={pal.id}
+                            type="button"
+                            onClick={() =>
+                              setState((prev) => ({
+                                ...prev,
+                                paletteId: pal.id,
+                              }))
+                            }
+                            className={`px-3 py-1.5 rounded-full text-[11px] font-semibold border ${
+                              state.paletteId === pal.id
+                                ? palette.activePill
+                                : "bg-black/35 border-white/15 text-zinc-300"
+                            }`}
+                          >
+                            {pal.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setState((prev) => ({
+                              ...prev,
+                              snowEnabled: !prev.snowEnabled,
+                            }))
+                          }
+                          className="px-3 py-1.5 rounded-full bg-white/10 border border-white/20 text-[11px] font-semibold"
+                        >
+                          Nieve: {state.snowEnabled ? "Activa ❄" : "Pausada"}
+                        </button>
+                        <label className="px-3 py-1.5 rounded-full bg-white/10 border border-white/20 text-[11px] font-semibold cursor-pointer">
+                          Cambiar fondo 📷
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              const dataUrl = await readImageFileAsDataUrl(
+                                file,
+                                1400,
+                                0.78
+                              );
+                              setState((prev) => ({
+                                ...prev,
+                                bgImage: dataUrl,
+                              }));
+                            }}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Formulario para agregar +1, +2 servicios adicionales */}
+                  {showAddServiceBox && (
+                    <form
+                      onSubmit={handleAddExtraService}
+                      className={`${subCard} p-3.5 space-y-2 text-xs`}
+                    >
+                      <p className="font-bold text-amber-300">
+                        Agregar nuevo servicio (+1)
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          placeholder="Nombre del servicio"
+                          value={extraServiceForm.name}
+                          onChange={(e) =>
+                            setExtraServiceForm({
+                              ...extraServiceForm,
+                              name: e.target.value,
+                            })
+                          }
+                          className="px-3 py-2 rounded-xl bg-black/45 border border-white/20"
+                        />
+                        <input
+                          type="number"
+                          step="0.5"
+                          placeholder="Precio USD"
+                          value={extraServiceForm.priceUSD}
+                          onChange={(e) =>
+                            setExtraServiceForm({
+                              ...extraServiceForm,
+                              priceUSD: e.target.value,
+                            })
+                          }
+                          className="px-3 py-2 rounded-xl bg-black/45 border border-white/20"
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="Descripción corta"
+                        value={extraServiceForm.desc}
+                        onChange={(e) =>
+                          setExtraServiceForm({
+                            ...extraServiceForm,
+                            desc: e.target.value,
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-black/45 border border-white/20"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="px-3 py-1.5 rounded-full bg-white/10 border border-white/20 cursor-pointer text-[11px]">
+                          {extraServiceForm.img
+                            ? "Foto lista ✓"
+                            : "+ Foto galería"}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              const dataUrl = await readImageFileAsDataUrl(
+                                file,
+                                900,
+                                0.8
+                              );
+                              setExtraServiceForm((prev) => ({
+                                ...prev,
+                                img: dataUrl,
+                              }));
+                            }}
+                          />
+                        </label>
+                        <button
+                          type="submit"
+                          className={`px-4 py-1.5 rounded-full font-bold ${palette.primaryBtn}`}
+                        >
+                          Guardar Servicio
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </section>
 
-                {/* 2. PRIMERA IMPRESIÓN: CATÁLOGO DE SERVICIOS PERMANENTE + PRECIOS MODIFICABLES + GALERÍA */}
-                <section className={`${panelCard} p-5 space-y-3.5`}>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* TARJETAS VERTICALES LIQUID GLASS (NOMBRE ARRIBA, FOTO ABAJO EN GALERÍA)
+                    Dimensionadas para verse los 4 primeros servicios con foto + botón +1 / +2 */}
+                <section className={`${panelCard} p-4 space-y-3`}>
+                  <div className="flex items-center justify-between gap-2">
                     <div>
-                      <span className="text-[10px] uppercase tracking-[0.22em] text-amber-300/90 font-semibold">
-                        NUESTROS SERVICIOS • PRECIOS ACTUALIZADOS
+                      <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-300 font-semibold">
+                        TARJETAS VERTICALES • LIQUID GLASS
                       </span>
-                      <h3 className="text-xl font-serif text-white">
-                        Servicios y Promociones {isChristmas ? "✨" : ""}
+                      <h3 className="text-lg font-serif text-white">
+                        Servicios ({state.services.length})
                       </h3>
                     </div>
-                    <span className="text-[11px] px-3 py-1 rounded-full bg-white/10 border border-white/20 text-zinc-200">
-                      Toca un servicio para agendar
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddServiceBox((v) => !v)}
+                      className="px-3 py-1 rounded-full text-[11px] font-bold bg-white/15 hover:bg-white/25 border border-white/25 text-amber-200"
+                    >
+                      +{Math.max(1, state.services.length - 3)} servicios 📷
+                    </button>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {state.services.map((srv) => {
-                      const isPromo = srv.id === "s6";
+                  {/* Cuadrícula de 4 tarjetas verticales compactas para ver los 4 primeros con sus fotos */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {state.services.slice(0, 4).map((srv) => {
                       const isEditing = editingPriceId === srv.id;
                       return (
                         <div
                           key={srv.id}
-                          className={`rounded-2xl border p-3.5 flex flex-col justify-between gap-2.5 transition backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] ${
-                            isPromo
-                              ? "border-amber-300/45 bg-gradient-to-br from-rose-500/20 via-amber-400/10 to-emerald-500/20 sm:col-span-2"
-                              : "border-white/20 bg-white/[0.06] hover:border-white/35"
-                          }`}
+                          className="rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_10px_24px_rgba(0,0,0,0.45)] overflow-hidden flex flex-col justify-between"
                         >
-                          <div className="flex items-start justify-between gap-2">
+                          {/* Nombre arriba + precio modificable */}
+                          <div className="p-2.5 space-y-1 border-b border-white/15 bg-white/[0.04]">
+                            <p
+                              onClick={() => {
+                                setBooking((prev) => ({
+                                  ...prev,
+                                  serviceId: srv.id,
+                                }));
+                                setBookingStep(2);
+                                setNavTab("citas");
+                              }}
+                              className="text-xs font-bold text-white line-clamp-2 cursor-pointer"
+                            >
+                              {srv.name}
+                            </p>
+
+                            {isEditing ? (
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  value={tempPriceValue}
+                                  onChange={(e) =>
+                                    setTempPriceValue(e.target.value)
+                                  }
+                                  className="w-12 px-1.5 py-0.5 rounded bg-black/60 border border-amber-300/60 text-[11px] font-bold text-amber-300"
+                                  autoFocus
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleUpdateServicePrice(
+                                      srv.id,
+                                      tempPriceValue
+                                    )
+                                  }
+                                  className="px-1.5 py-0.5 rounded bg-emerald-400 text-zinc-950 text-[10px] font-bold"
+                                >
+                                  ✓
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingPriceId(srv.id);
+                                  setTempPriceValue(String(srv.priceUSD));
+                                }}
+                                className="text-[11px] font-extrabold text-amber-300"
+                              >
+                                ${srv.priceUSD} ✎
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Recuadro de imagen abajo para seleccionar en galería */}
+                          <div className="p-2 space-y-1.5">
                             <div
                               onClick={() => {
                                 setBooking((prev) => ({
@@ -3937,98 +4358,23 @@ export default function App() {
                                 setBookingStep(2);
                                 setNavTab("citas");
                               }}
-                              className="cursor-pointer flex-1 min-w-0"
+                              className="aspect-[3/4] w-full rounded-xl overflow-hidden border border-white/15 bg-black/35 cursor-pointer flex items-center justify-center"
                             >
-                              <p className="font-bold text-sm text-white leading-snug">
-                                {srv.name}
-                              </p>
-                              <p className="text-[11px] text-zinc-300 mt-0.5">
-                                {srv.desc}
-                              </p>
-                            </div>
-
-                            {/* Precio modificable en pantalla */}
-                            <div className="text-right shrink-0">
-                              {isEditing ? (
-                                <div className="flex items-center gap-1">
-                                  <input
-                                    type="number"
-                                    step="0.5"
-                                    value={tempPriceValue}
-                                    onChange={(e) =>
-                                      setTempPriceValue(e.target.value)
-                                    }
-                                    className="w-16 px-2 py-1 rounded-xl bg-black/60 border border-amber-300/60 text-xs font-bold text-amber-300 text-right"
-                                    autoFocus
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleUpdateServicePrice(
-                                        srv.id,
-                                        tempPriceValue
-                                      )
-                                    }
-                                    className="px-2 py-1 rounded-xl bg-emerald-400 text-zinc-950 text-[11px] font-bold"
-                                  >
-                                    ✓
-                                  </button>
-                                </div>
+                              {srv.img ? (
+                                <img
+                                  src={srv.img}
+                                  alt={srv.name}
+                                  className="h-full w-full object-cover"
+                                />
                               ) : (
-                                <button
-                                  type="button"
-                                  title="Toca para modificar precio"
-                                  onClick={() => {
-                                    setEditingPriceId(srv.id);
-                                    setTempPriceValue(String(srv.priceUSD));
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-extrabold text-amber-300"
-                                >
-                                  <span>${srv.priceUSD}</span>
-                                  <span className="text-[10px] opacity-80">✎</span>
-                                </button>
+                                <span className="text-[10px] text-zinc-400 px-1 text-center">
+                                  Sin foto
+                                </span>
                               )}
-                              <p className="text-[10px] text-zinc-300 mt-0.5">
-                                Bs. {toBs(srv.priceUSD)}
-                              </p>
                             </div>
-                          </div>
 
-                          {/* Foto opcional del servicio + botón galería */}
-                          {srv.img && (
-                            <img
-                              src={srv.img}
-                              alt={srv.name}
-                              onClick={() => {
-                                setBooking((prev) => ({
-                                  ...prev,
-                                  serviceId: srv.id,
-                                }));
-                                setBookingStep(2);
-                                setNavTab("citas");
-                              }}
-                              className="h-28 w-full object-cover rounded-xl border border-white/15 cursor-pointer"
-                            />
-                          )}
-
-                          <div className="flex items-center justify-between gap-2 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setBooking((prev) => ({
-                                  ...prev,
-                                  serviceId: srv.id,
-                                }));
-                                setBookingStep(2);
-                                setNavTab("citas");
-                              }}
-                              className={`px-3 py-1.5 rounded-full text-[11px] font-bold ${palette.primaryBtn}`}
-                            >
-                              Reservar
-                            </button>
-
-                            <label className="px-3 py-1.5 rounded-full text-[11px] font-semibold bg-white/10 hover:bg-white/20 border border-white/20 cursor-pointer text-zinc-200">
-                              {srv.img ? "Cambiar foto 📷" : "+ Foto galería"}
+                            <label className="block w-full text-center py-1 rounded-xl text-[10px] font-bold bg-white/12 hover:bg-white/22 border border-white/20 cursor-pointer text-zinc-100">
+                              📷 Galería
                               <input
                                 type="file"
                                 accept="image/*"
@@ -4046,32 +4392,103 @@ export default function App() {
                       );
                     })}
                   </div>
+
+                  {/* Desplazamiento horizontal para servicios adicionales (+1, +2, mascarillas, promociones) */}
+                  {state.services.length > 4 && (
+                    <div className="pt-2 border-t border-white/15 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] text-zinc-300">
+                        <span className="font-semibold text-amber-300">
+                          Más servicios y promociones (desliza →)
+                        </span>
+                        <span>+{state.services.length - 4} extra</span>
+                      </div>
+                      <div className="flex gap-2.5 overflow-x-auto pb-2">
+                        {state.services.slice(4).map((srv) => (
+                          <div
+                            key={srv.id}
+                            className="w-44 shrink-0 rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl overflow-hidden flex flex-col justify-between"
+                          >
+                            <div className="p-2.5 border-b border-white/15">
+                              <p className="text-xs font-bold text-white line-clamp-2">
+                                {srv.name}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingPriceId(srv.id);
+                                  setTempPriceValue(String(srv.priceUSD));
+                                }}
+                                className="text-[11px] font-extrabold text-amber-300 mt-0.5"
+                              >
+                                ${srv.priceUSD} • Bs. {toBs(srv.priceUSD)} ✎
+                              </button>
+                            </div>
+                            <div className="p-2 space-y-1.5">
+                              <div
+                                onClick={() => {
+                                  setBooking((prev) => ({
+                                    ...prev,
+                                    serviceId: srv.id,
+                                  }));
+                                  setBookingStep(2);
+                                  setNavTab("citas");
+                                }}
+                                className="aspect-[4/3] w-full rounded-xl overflow-hidden border border-white/15 bg-black/35 cursor-pointer flex items-center justify-center"
+                              >
+                                {srv.img ? (
+                                  <img
+                                    src={srv.img}
+                                    alt={srv.name}
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <span className="text-[10px] text-zinc-400">
+                                    Añadir foto
+                                  </span>
+                                )}
+                              </div>
+                              <label className="block w-full text-center py-1 rounded-xl text-[10px] font-bold bg-white/12 hover:bg-white/22 border border-white/20 cursor-pointer">
+                                📷 Galería
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  className="hidden"
+                                  onChange={(e) =>
+                                    handleUpdateServicePhoto(
+                                      srv.id,
+                                      e.target.files?.[0]
+                                    )
+                                  }
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </section>
 
-                {/* 3. LAS 3 TARJETAS PRINCIPALES DE CORTES EN UNA SOLA VISTA (NOMBRE ARRIBA, FOTO ABAJO, GALERÍA) */}
-                <section className={`${panelCard} p-5 space-y-3.5`}>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* DESPLAZAMIENTO HORIZONTAL PARA CORTES Y PUBLICIDADES (MANTIENE ALTURA COMPACTA) */}
+                <section className={`${panelCard} p-4 space-y-3`}>
+                  <div className="flex items-center justify-between">
                     <div>
-                      <span className="text-[10px] uppercase tracking-[0.22em] text-zinc-300 font-semibold">
-                        ESTILOS DESTACADOS • LIQUID GLASS
+                      <span className="text-[10px] uppercase tracking-[0.2em] text-rose-300 font-semibold">
+                        PUBLICIDADES Y CORTES • DESLIZA HORIZONTAL →
                       </span>
-                      <h3 className="text-xl font-serif text-white">
-                        3 Cortes Principales {isChristmas ? "✂️🎄" : "✂️"}
+                      <h3 className="text-lg font-serif text-white">
+                        Estilos y Promociones {isChristmas ? "🎄" : ""}
                       </h3>
                     </div>
-                    <span className="text-[11px] text-zinc-300">
-                      Añade fotos desde tu galería en cada tarjeta
-                    </span>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 sm:gap-3">
+                  <div className="flex gap-3 overflow-x-auto pb-2">
                     {featuredCutsList.map((fc) => (
                       <div
                         key={fc.id}
-                        className="rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_12px_28px_rgba(0,0,0,0.45)] overflow-hidden flex flex-col justify-between"
+                        className="w-44 shrink-0 rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl overflow-hidden flex flex-col justify-between"
                       >
-                        {/* Nombre arriba */}
-                        <div className="p-2 sm:p-3 text-center border-b border-white/15 bg-white/[0.04]">
+                        <div className="p-2.5 border-b border-white/15">
                           {editingFeaturedId === fc.id ? (
                             <div className="flex items-center gap-1">
                               <input
@@ -4102,15 +4519,12 @@ export default function App() {
                                 setEditingFeaturedId(fc.id);
                                 setTempFeaturedName(fc.name);
                               }}
-                              title="Toca para editar nombre"
-                              className="text-[11px] sm:text-xs font-bold text-white line-clamp-2 cursor-pointer"
+                              className="text-xs font-bold text-white truncate cursor-pointer"
                             >
                               {fc.name}
                             </p>
                           )}
                         </div>
-
-                        {/* Foto abajo */}
                         <div
                           onClick={() => {
                             setBooking((prev) => ({
@@ -4121,25 +4535,19 @@ export default function App() {
                             setBookingStep(1);
                             setNavTab("citas");
                           }}
-                          className="relative aspect-[4/5] w-full bg-black/30 cursor-pointer overflow-hidden group"
+                          className="aspect-[3/4] w-full bg-black/35 cursor-pointer overflow-hidden"
                         >
-                          {fc.img ? (
+                          {fc.img && (
                             <img
                               src={fc.img}
                               alt={fc.name}
-                              className="h-full w-full object-cover group-hover:scale-105 transition duration-300"
+                              className="h-full w-full object-cover"
                             />
-                          ) : (
-                            <div className="h-full w-full flex items-center justify-center text-[11px] text-zinc-400 p-2 text-center">
-                              Sin foto
-                            </div>
                           )}
                         </div>
-
-                        {/* Botón añadir foto desde galería */}
-                        <div className="p-1.5 sm:p-2 bg-white/[0.04] border-t border-white/15">
-                          <label className="block w-full text-center py-1.5 px-1 rounded-xl text-[10px] sm:text-[11px] font-bold bg-white/12 hover:bg-white/22 border border-white/25 cursor-pointer text-amber-200 transition">
-                            + Galería 📷
+                        <div className="p-2 border-t border-white/15">
+                          <label className="block w-full text-center py-1 rounded-xl text-[10px] font-bold bg-white/12 hover:bg-white/22 border border-white/20 cursor-pointer text-amber-200">
+                            + Foto galería 📷
                             <input
                               type="file"
                               accept="image/*"
@@ -4155,87 +4563,70 @@ export default function App() {
                         </div>
                       </div>
                     ))}
+
+                    {activeDailyCuts.map((cut) => (
+                      <div
+                        key={cut.id}
+                        onClick={() => {
+                          setBooking((prev) => ({
+                            ...prev,
+                            serviceId: cut.serviceId || prev.serviceId,
+                            selectedModelCut: cut.modelStyle,
+                          }));
+                          setBookingStep(1);
+                          setNavTab("citas");
+                        }}
+                        className="w-48 shrink-0 rounded-2xl border border-amber-300/40 bg-white/[0.08] backdrop-blur-2xl overflow-hidden cursor-pointer flex flex-col justify-between"
+                      >
+                        <div className="p-2.5 border-b border-white/15">
+                          <span
+                            className={`inline-block text-[10px] px-2 py-0.5 rounded-full border font-semibold ${palette.badgeSoft}`}
+                          >
+                            {cut.badge || "¡HASTA EL MOMENTO! 🎄✨"}
+                          </span>
+                          <p className="text-xs font-bold text-white mt-1 truncate">
+                            {cut.title}
+                          </p>
+                        </div>
+                        <img
+                          src={cut.img}
+                          alt={cut.title}
+                          className="aspect-[3/4] w-full object-cover"
+                        />
+                      </div>
+                    ))}
                   </div>
                 </section>
 
-                {/* 4. CORTES DEL DÍA (24 HORAS) */}
-                {activeDailyCuts.length > 0 && (
-                  <section className={`${panelCard} p-5 space-y-3`}>
-                    <div className="flex items-center justify-between">
-                      <h3
-                        className={`text-xs font-bold uppercase tracking-wider ${palette.accentText}`}
-                      >
-                        {activeDailyCuts[0].badge ||
-                          "¡HASTA EL MOMENTO! 🎄✨"}
-                      </h3>
-                      <span className="text-[11px] text-zinc-300">
-                        Vigente 24h • Toca para elegir modelo
-                      </span>
-                    </div>
-                    <div className="flex gap-3 overflow-x-auto pb-2">
-                      {activeDailyCuts.map((cut) => (
-                        <div
-                          key={cut.id}
-                          onClick={() => {
-                            setBooking((prev) => ({
-                              ...prev,
-                              serviceId: cut.serviceId || prev.serviceId,
-                              selectedModelCut: cut.modelStyle,
-                            }));
-                            setBookingStep(1);
-                            setNavTab("citas");
-                          }}
-                          className={`${subCard} min-w-[215px] cursor-pointer overflow-hidden hover:border-amber-300/60 shrink-0`}
-                        >
-                          <img
-                            src={cut.img}
-                            alt={cut.title}
-                            className="h-36 w-full object-cover"
-                          />
-                          <div className="p-3 space-y-1">
-                            <span
-                              className={`inline-block text-[10px] px-2.5 py-0.5 rounded-full border font-semibold ${palette.badgeSoft}`}
-                            >
-                              {cut.badge}
-                            </span>
-                            <p className="text-xs font-bold text-white">
-                              {cut.title}
-                            </p>
-                            <p className="text-[11px] text-zinc-300">
-                              Modelo: {cut.modelStyle}
-                            </p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                )}
-
-                {/* 5. RESEÑAS (CON OPCIÓN DE SUBIR FOTO DE GALERÍA) */}
-                <section className={`${panelCard} p-5 space-y-3.5`}>
+                {/* RESEÑAS EN DESPLAZAMIENTO HORIZONTAL + FORMULARIO COMPACTO */}
+                <section className={`${panelCard} p-4 space-y-3`}>
                   <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-200">
-                    Reseñas de Clientes
+                    Reseñas (desliza →)
                   </h3>
-                  <div className="space-y-2.5">
+                  <div className="flex gap-2.5 overflow-x-auto pb-2">
                     {state.reviews.map((r) => (
-                      <div key={r.id} className={`${subCard} p-3.5 text-xs space-y-2`}>
+                      <div
+                        key={r.id}
+                        className={`${subCard} w-56 shrink-0 p-3 text-xs space-y-1.5`}
+                      >
                         <div className="flex justify-between font-semibold">
-                          <span>{r.author}</span>
+                          <span className="truncate">{r.author}</span>
                           <span className={palette.accentText}>
                             {"★".repeat(r.rating)}
                           </span>
                         </div>
-                        <p className="text-zinc-200">{r.comment}</p>
+                        <p className="text-zinc-200 line-clamp-2">{r.comment}</p>
                         {r.img && (
                           <img
                             src={r.img}
                             alt={`Reseña de ${r.author}`}
-                            className="h-32 w-full sm:w-48 object-cover rounded-xl border border-white/15"
+                            className="h-24 w-full object-cover rounded-xl border border-white/15"
                           />
                         )}
                       </div>
                     ))}
                   </div>
+
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
@@ -4269,7 +4660,7 @@ export default function App() {
                       onChange={(e) =>
                         setNewReview({ ...newReview, author: e.target.value })
                       }
-                      className="px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/15"
+                      className="px-3 py-2 rounded-xl bg-black/40 border border-white/15"
                     />
                     <input
                       type="text"
@@ -4278,16 +4669,16 @@ export default function App() {
                       onChange={(e) =>
                         setNewReview({ ...newReview, comment: e.target.value })
                       }
-                      className="sm:col-span-2 px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/15"
+                      className="sm:col-span-2 px-3 py-2 rounded-xl bg-black/40 border border-white/15"
                     />
-                    <label className="sm:col-span-2 px-3.5 py-2.5 rounded-2xl bg-white/[0.06] border border-white/20 cursor-pointer flex items-center justify-between text-zinc-200">
-                      <span>
+                    <label className="sm:col-span-2 px-3 py-2 rounded-xl bg-white/[0.06] border border-white/20 cursor-pointer flex items-center justify-between text-zinc-200">
+                      <span className="truncate">
                         {newReview.img
-                          ? "Foto de tu corte adjunta ✓"
-                          : "Añadir foto de tu corte desde galería (opcional)"}
+                          ? "Foto adjunta ✓"
+                          : "Foto desde galería (opcional)"}
                       </span>
                       <span className={`${palette.accentText} font-bold`}>
-                        📷 Galería
+                        📷
                       </span>
                       <input
                         type="file"
@@ -4307,92 +4698,12 @@ export default function App() {
                     </label>
                     <button
                       type="submit"
-                      className={`py-2.5 px-4 rounded-2xl font-bold ${palette.primaryBtn}`}
+                      className={`py-2 px-4 rounded-xl font-bold ${palette.primaryBtn}`}
                     >
                       Publicar Reseña
                     </button>
                   </form>
                 </section>
-              </>
-            )}
-
-            {navTab === "servicios" && (
-              <div className="space-y-3.5">
-                <div className={`${panelCard} p-5 flex items-center justify-between`}>
-                  <div>
-                    <h2 className="text-xl font-serif text-white">
-                      Servicios y Promociones
-                    </h2>
-                    <p className="text-xs text-zinc-300">
-                      Precios editables y fotos desde galería
-                    </p>
-                  </div>
-                </div>
-                {state.services.map((s) => (
-                  <div
-                    key={s.id}
-                    className={`${panelCard} p-4 space-y-2.5 hover:border-amber-300/45 transition`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        onClick={() => {
-                          setBooking((prev) => ({ ...prev, serviceId: s.id }));
-                          setBookingStep(2);
-                          setNavTab("citas");
-                        }}
-                        className="font-bold text-sm cursor-pointer"
-                      >
-                        {s.name}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          step="0.5"
-                          value={s.priceUSD}
-                          onChange={(e) =>
-                            handleUpdateServicePrice(s.id, e.target.value)
-                          }
-                          className="w-16 px-2 py-1 rounded-xl bg-black/50 border border-white/20 text-right font-bold text-xs text-amber-300"
-                        />
-                        <span className={`font-bold text-xs ${palette.accentText}`}>
-                          • Bs. {toBs(s.priceUSD)}
-                        </span>
-                      </div>
-                    </div>
-                    <p className="text-xs text-zinc-300">{s.desc}</p>
-                    {s.img && (
-                      <img
-                        src={s.img}
-                        alt={s.name}
-                        className="h-32 w-full object-cover rounded-2xl border border-white/15"
-                      />
-                    )}
-                    <div className="flex items-center justify-between pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBooking((prev) => ({ ...prev, serviceId: s.id }));
-                          setBookingStep(2);
-                          setNavTab("citas");
-                        }}
-                        className={`px-3.5 py-1.5 rounded-full text-xs font-bold ${palette.primaryBtn}`}
-                      >
-                        Agendar este servicio
-                      </button>
-                      <label className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/20 border border-white/20 cursor-pointer">
-                        {s.img ? "Cambiar foto 📷" : "+ Foto galería"}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) =>
-                            handleUpdateServicePhoto(s.id, e.target.files?.[0])
-                          }
-                        />
-                      </label>
-                    </div>
-                  </div>
-                ))}
               </div>
             )}
 
@@ -4736,17 +5047,19 @@ export default function App() {
                 <div className={`${panelCard} p-4`}>
                   <h2 className="text-xl font-serif text-white">Productos</h2>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+
+                {/* Desplazamiento horizontal en productos */}
+                <div className="flex gap-3 overflow-x-auto pb-2">
                   {state.products.map((p) => (
                     <div
                       key={p.id}
-                      className={`${panelCard} overflow-hidden flex flex-col justify-between`}
+                      className={`${panelCard} w-52 shrink-0 overflow-hidden flex flex-col justify-between`}
                     >
                       <div>
                         <img
                           src={p.img}
                           alt={p.name}
-                          className="h-28 w-full object-cover"
+                          className="h-32 w-full object-cover"
                         />
                         <div className="p-3 space-y-1">
                           <p className="text-xs font-bold">{p.name}</p>
@@ -4858,7 +5171,10 @@ export default function App() {
                     </button>
                   </div>
                 ) : (
-                  <form onSubmit={handleVerifyLogin} className="space-y-3 text-xs">
+                  <form
+                    onSubmit={handleVerifyLoginAndAdvance}
+                    className="space-y-3 text-xs"
+                  >
                     <input
                       type="text"
                       placeholder="Nombre y apellido"
@@ -4919,13 +5235,15 @@ export default function App() {
         )}
       </main>
 
-      {mode === "cliente" && (
+      {mode === "cliente" && navTab !== "entrada" && (
         <nav className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[95%] max-w-xl rounded-full border border-white/25 bg-white/[0.08] backdrop-blur-2xl px-2 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.3),0_20px_45px_rgba(0,0,0,0.65)]">
           <div className="grid grid-cols-5 items-center text-center">
             <button
-              onClick={() => setNavTab("servicios")}
+              onClick={() => setNavTab("servicios_promo")}
               className={`py-2 rounded-full flex flex-col items-center gap-0.5 text-[10px] font-semibold ${
-                navTab === "servicios" ? palette.accentText : "text-zinc-200"
+                navTab === "servicios_promo"
+                  ? palette.accentText
+                  : "text-zinc-200"
               }`}
             >
               <span className="text-sm">✂️</span>
@@ -4950,9 +5268,9 @@ export default function App() {
                 <SantaHat className="w-7 h-5 -top-7 -left-1 -rotate-12 z-20 pointer-events-none absolute" />
               )}
               <button
-                onClick={() => setNavTab("resumen")}
+                onClick={() => setNavTab("entrada")}
                 className={`-mt-5 py-2.5 px-3.5 rounded-full flex flex-col items-center justify-center font-extrabold shadow-xl transition ${
-                  navTab === "resumen"
+                  navTab === "entrada"
                     ? `${palette.primaryBtn} scale-105`
                     : "bg-white/95 text-zinc-950 hover:scale-105"
                 }`}
@@ -4960,7 +5278,7 @@ export default function App() {
                 <span className="text-base leading-none">
                   {isChristmas ? "🎄" : "⚡"}
                 </span>
-                <span className="text-[10px] mt-0.5">Inicio</span>
+                <span className="text-[10px] mt-0.5">Paso 1</span>
               </button>
             </div>
 
