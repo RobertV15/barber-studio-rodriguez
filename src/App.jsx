@@ -1,14 +1,14 @@
 import React, { useState, useEffect, useMemo } from "react";
 
-const STORAGE_KEY = "barber_studio_rodriguez_v3";
-const ADMIN_PIN = "1234";
-const SESSION_DURATION_MS = 15 * 60 * 1000; // 15 minutos
-const CUT_TTL_MS = 24 * 60 * 60 * 1000; // 24 horas
+const STORAGE_KEY = "barber_studio_rodriguez_v4";
+const DEFAULT_PIN = "1234";
+const SESSION_DURATION_MS = 15 * 60 * 1000;
+const CUT_TTL_MS = 24 * 60 * 60 * 1000;
 
 const INITIAL_SERVICES = [
   {
     id: "s1",
-    name: "Corte de Cabello / Fade",
+    name: "Corte Clásico / Fade",
     priceUSD: 8,
     durationMin: 30,
     desc: "Degradado limpio, tijera o máquina y acabado profesional.",
@@ -59,9 +59,34 @@ const INITIAL_PRODUCTS = [
 const DEFAULT_BG =
   "https://images.unsplash.com/photo-1585747860715-2ba37e788b70?auto=format&fit=crop&w=1400&q=80";
 
+const getDayKey = (ts = Date.now()) => {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate()
+  ).padStart(2, "0")}`;
+};
+
 const defaultState = {
   bcvRate: 50,
+  bcvLastSync: "",
   bgImage: DEFAULT_BG,
+  adminPin: DEFAULT_PIN,
+  commissionRatePercent: 1,
+  settledCommissionDays: {},
+  barberWhatsapp: "584120000000",
+  storeBank: {
+    bankName: "Banco de Venezuela",
+    accountOrPhone: "04120000000",
+    idNumber: "V-00000000",
+    holderName: "Barber Studio Rodriguez",
+    paymentMethods: "Pago Móvil / Transferencia / Cashea / Krece",
+  },
+  devBank: {
+    holderName: "Robert Villasmil (Swuit_Web)",
+    idNumber: "31921447",
+    bankName: "Banco Venezuela",
+    phoneOrAccount: "04120716032",
+  },
   services: INITIAL_SERVICES,
   products: INITIAL_PRODUCTS,
   scheduleConfig: {
@@ -75,7 +100,7 @@ const defaultState = {
   reviews: [
     {
       id: "r1",
-      author: "Carlos M.",
+      author: "Carlos Mendoza",
       rating: 5,
       comment: "Excelente atención, el fade quedó nítido y sin esperar.",
     },
@@ -121,11 +146,45 @@ function buildHalfHourSlots(config, dateStr) {
   return slots;
 }
 
+function readImageFileAsDataUrl(file, maxWidth = 1100, quality = 0.78) {
+  return new Promise((resolve, reject) => {
+    if (!file) return reject(new Error("Sin archivo"));
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.onerror = () => resolve(String(reader.result || ""));
+      img.src = String(reader.result || "");
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function App() {
   const [state, setState] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      return saved ? { ...defaultState, ...JSON.parse(saved) } : defaultState;
+      if (!saved) return defaultState;
+      const parsed = JSON.parse(saved);
+      return {
+        ...defaultState,
+        ...parsed,
+        storeBank: { ...defaultState.storeBank, ...(parsed.storeBank || {}) },
+        devBank: { ...defaultState.devBank, ...(parsed.devBank || {}) },
+        scheduleConfig: {
+          ...defaultState.scheduleConfig,
+          ...(parsed.scheduleConfig || {}),
+        },
+      };
     } catch {
       return defaultState;
     }
@@ -145,12 +204,11 @@ export default function App() {
   const [mode, setMode] = useState("cliente"); // 'cliente' | 'admin'
   const [navTab, setNavTab] = useState("resumen");
 
-  // Admin PIN y pestañas superiores solicitadas
+  // Admin PIN y pestañas superiores
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState("");
   const [adminTab, setAdminTab] = useState("resumen");
-  // 'resumen' | 'agenda' | 'finanzas' | 'fiados' | 'catalogo' | 'importar' | 'comisiones' | 'configuracion' | 'historial'
 
   // Acceso / Sesión 15 min
   const [authForm, setAuthForm] = useState({ name: "", phone: "", email: "" });
@@ -164,9 +222,10 @@ export default function App() {
   const [calMonth, setCalMonth] = useState(todayObj.getMonth());
   const [selectedDay, setSelectedDay] = useState(todayObj.getDate());
 
-  const daysInSelectedMonth = useMemo(() => {
-    return new Date(calYear, calMonth + 1, 0).getDate();
-  }, [calYear, calMonth]);
+  const daysInSelectedMonth = useMemo(
+    () => new Date(calYear, calMonth + 1, 0).getDate(),
+    [calYear, calMonth]
+  );
 
   useEffect(() => {
     if (selectedDay > daysInSelectedMonth) {
@@ -178,12 +237,21 @@ export default function App() {
     selectedDay
   ).padStart(2, "0")}`;
 
+  // Flujo paso a paso de cita + autopago
+  const [bookingStep, setBookingStep] = useState(1); // 1: Servicio/Día | 2: Horario | 3: Autopago/Nota
   const [booking, setBooking] = useState({
     serviceId: INITIAL_SERVICES[0].id,
     selectedModelCut: "",
     time: "09:00",
+    note: "",
+    paymentChannel: "Pago Móvil / Autopago",
+    reference: "",
+    cedula: "",
+    receiptImg: "",
+    receiptName: "",
   });
   const [bookingMsg, setBookingMsg] = useState("");
+  const [lastWhatsappUrl, setLastWhatsappUrl] = useState("");
 
   // Carrito de productos
   const [cart, setCart] = useState({});
@@ -194,6 +262,7 @@ export default function App() {
 
   // Formularios Admin
   const [bcvInput, setBcvInput] = useState(String(state.bcvRate));
+  const [bcvSyncMsg, setBcvSyncMsg] = useState("");
   const [schedForm, setSchedForm] = useState(state.scheduleConfig);
   const [specialDate, setSpecialDate] = useState(selectedDateStr);
   const [specialEndTime, setSpecialEndTime] = useState("15:00");
@@ -216,7 +285,19 @@ export default function App() {
     amountUSD: "",
     note: "",
   });
-  const [bgInput, setBgInput] = useState(state.bgImage);
+  const [selectedFiadoClient, setSelectedFiadoClient] = useState("");
+  const [abonoAmount, setAbonoAmount] = useState("");
+  const [abonoNote, setAbonoNote] = useState("");
+  const [fiadosView, setFiadosView] = useState("pendientes"); // 'pendientes' | 'pagados'
+
+  const [storeBankForm, setStoreBankForm] = useState(state.storeBank);
+  const [devBankForm, setDevBankForm] = useState(state.devBank);
+  const [ratePercentInput, setRatePercentInput] = useState(
+    String(state.commissionRatePercent ?? 1)
+  );
+  const [whatsappInput, setWhatsappInput] = useState(state.barberWhatsapp);
+  const [newPinInput, setNewPinInput] = useState("");
+  const [configMsg, setConfigMsg] = useState("");
   const [importStatus, setImportStatus] = useState("");
   const [historyFilter, setHistoryFilter] = useState("");
 
@@ -225,6 +306,41 @@ export default function App() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {}
   }, [state]);
+
+  // Intento automático de tasa BCV al iniciar (con respaldo manual)
+  useEffect(() => {
+    let active = true;
+    const fetchBcv = async () => {
+      try {
+        const res = await fetch("https://ve.dolarapi.com/v1/dolares/oficial");
+        if (!res.ok) return;
+        const data = await res.json();
+        const rate = Number(data?.promedio || data?.venta || data?.compra);
+        if (active && rate > 0) {
+          setBcvInput(String(rate));
+          setState((prev) => {
+            if (Number(prev.bcvRate) === rate && prev.bcvLastSync) return prev;
+            return {
+              ...prev,
+              bcvRate: rate,
+              bcvLastSync: new Date().toLocaleString("es-VE"),
+              activityHistory: appendLog(
+                prev,
+                "BCV",
+                `Tasa BCV sincronizada automáticamente: Bs. ${rate.toFixed(2)}`
+              ),
+            };
+          });
+        }
+      } catch {
+        // Si la red o CORS bloquea la consulta, mantiene la tasa actual sin interrumpir
+      }
+    };
+    fetchBcv();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Reloj 1s: expiración sesión 15 min + restablecimiento automático de cortes > 24h
   useEffect(() => {
@@ -296,11 +412,13 @@ export default function App() {
     "0"
   )}:${String(remainingSec % 60).padStart(2, "0")}`;
 
-  const activeDailyCuts = useMemo(() => {
-    return (state.dailyCuts || []).filter(
-      (c) => now - Number(c.createdAt || 0) < CUT_TTL_MS
-    );
-  }, [state.dailyCuts, now]);
+  const activeDailyCuts = useMemo(
+    () =>
+      (state.dailyCuts || []).filter(
+        (c) => now - Number(c.createdAt || 0) < CUT_TTL_MS
+      ),
+    [state.dailyCuts, now]
+  );
 
   const toBs = (usd) =>
     (Number(usd || 0) * Number(state.bcvRate || 1)).toFixed(2);
@@ -313,12 +431,12 @@ export default function App() {
     const cleanName = authForm.name.trim();
     const cleanEmail = authForm.email.trim();
     if (!cleanName || !cleanEmail) {
-      setAuthNotice("Escribe tu nombre y correo electrónico.");
+      setAuthNotice("Escribe tu nombre y apellido y tu correo electrónico.");
       return;
     }
     if (!isValidEmail(cleanEmail)) {
       setAuthNotice(
-        "Revisa el formato del correo (ej. usuario@gmail.com). En navegador estático sin servidor SMTP, el código también se muestra aquí como respaldo."
+        "Revisa el formato del correo (ej. usuario@gmail.com). Si no llega correo directo, aquí verás tu código."
       );
       return;
     }
@@ -389,21 +507,41 @@ export default function App() {
     );
   }, [state.appointments, selectedDateStr]);
 
-  const handleConfirmBooking = (e) => {
+  const completedUSD = useMemo(
+    () =>
+      state.appointments
+        .filter((a) => a.status === "completada" || a.status === "por_confirmar")
+        .reduce((sum, a) => sum + Number(a.priceUSD || 0), 0),
+    [state.appointments]
+  );
+
+  const commRate = Number(state.commissionRatePercent ?? 1);
+  const commissionDueUSD = completedUSD * (commRate / 100);
+  const todayKey = getDayKey(now);
+  const isTodayCommissionSettled =
+    commissionDueUSD <= 0.0001 || Boolean(state.settledCommissionDays?.[todayKey]);
+  const isConfirmBlocked = !isTodayCommissionSettled;
+
+  const selectedServiceObj =
+    state.services.find((s) => s.id === booking.serviceId) || state.services[0];
+
+  const handleConfirmBookingWithAutopay = (e) => {
     e.preventDefault();
     if (!activeSession) {
-      setBookingMsg("Inicia sesión en Perfil (sesión de 15 min) para agendar.");
+      setBookingMsg("Inicia sesión en Perfil (15 min) para continuar.");
       setNavTab("perfil");
       return;
     }
     if (!daySlots.includes(booking.time) || takenSlots.has(booking.time)) {
-      setBookingMsg("Ese turno de 30 min no está disponible.");
+      setBookingMsg("Ese turno de 30 min ya no está disponible.");
       return;
     }
-    const srv =
-      state.services.find((s) => s.id === booking.serviceId) ||
-      state.services[0];
+    if (!booking.reference.trim() || !booking.cedula.trim()) {
+      setBookingMsg("Ingresa el número de referencia y la cédula del autopago.");
+      return;
+    }
 
+    const srv = selectedServiceObj;
     const newAppt = {
       id: "apt_" + Date.now(),
       clientName: activeSession.name,
@@ -415,21 +553,58 @@ export default function App() {
       priceUSD: srv.priceUSD,
       date: selectedDateStr,
       time: booking.time,
-      status: "pendiente",
+      note: booking.note.trim(),
+      paymentChannel: booking.paymentChannel,
+      reference: booking.reference.trim(),
+      cedula: booking.cedula.trim(),
+      hasReceipt: Boolean(booking.receiptImg),
+      status: "por_confirmar",
     };
+
+    const cleanPhone = String(state.barberWhatsapp || "584120000000").replace(
+      /\D/g,
+      ""
+    );
+    const waText = [
+      "Hola barbero, el pago de la cita ya está listo.",
+      `Cliente: ${activeSession.name}`,
+      `Servicio: ${srv.name} ($${srv.priceUSD} / Bs. ${toBs(srv.priceUSD)})`,
+      `Fecha y hora: ${selectedDateStr} a las ${booking.time}`,
+      `Método: ${booking.paymentChannel}`,
+      `Referencia: ${booking.reference.trim()}`,
+      `Cédula: ${booking.cedula.trim()}`,
+      `Captura: ${booking.receiptImg ? "Adjunta en app (" + (booking.receiptName || "comprobante") + ")" : "Pendiente por enviar/revisar"}`,
+      booking.note.trim() ? `Nota: ${booking.note.trim()}` : "",
+      "Por favor verifica referencia, cédula y captura para confirmar la cita en la página.",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(waText)}`;
 
     setState((prev) => ({
       ...prev,
       appointments: [newAppt, ...prev.appointments],
       activityHistory: appendLog(
         prev,
-        "Agenda",
-        `Cita agendada: ${activeSession.name} • ${srv.name} (${selectedDateStr} ${booking.time})`
+        "Autopago",
+        `Autopago enviado por ${activeSession.name} • Ref ${booking.reference.trim()} • ${selectedDateStr} ${booking.time}`
       ),
     }));
+
+    setLastWhatsappUrl(waUrl);
     setBookingMsg(
-      `Cita confirmada para ${selectedDateStr} a las ${booking.time}.`
+      "Pago registrado como 'Por confirmar'. Envía el aviso por WhatsApp al barbero para que valide referencia, cédula y captura."
     );
+    setBooking((prev) => ({
+      ...prev,
+      note: "",
+      reference: "",
+      cedula: "",
+      receiptImg: "",
+      receiptName: "",
+    }));
+    setBookingStep(1);
   };
 
   const addToCart = (productId) => {
@@ -452,6 +627,14 @@ export default function App() {
   );
 
   const updateAppointmentStatus = (id, nextStatus) => {
+    if (nextStatus === "completada" && isConfirmBlocked) {
+      setAdminTab("comisiones");
+      setConfigMsg(
+        `Debes liquidar/liberar la comisión del ${commRate}% del día (${todayKey}) antes de confirmar citas.`
+      );
+      return;
+    }
+
     setState((prev) => {
       const target = prev.appointments.find((a) => a.id === id);
       if (!target) return prev;
@@ -497,7 +680,7 @@ export default function App() {
               date: target.date,
               service: target.serviceName,
               amountUSD: target.priceUSD,
-              type: "Pagado",
+              type: "Confirmado",
             },
           ],
         };
@@ -505,13 +688,24 @@ export default function App() {
 
       if (nextStatus === "fiado" && target.status !== "fiado") {
         ensureClient(target.clientName, target.phone, target.email);
+        const amt = Number(target.priceUSD || 0);
         updatedFiados.unshift({
           id: "f_" + Date.now(),
           clientName: target.clientName,
-          amountUSD: Number(target.priceUSD || 0),
+          totalUSD: amt,
+          remainingUSD: amt,
           note: `Cita fiada: ${target.serviceName} (${target.date})`,
           date: selectedDateStr,
-          paid: false,
+          status: "pendiente",
+          movements: [
+            {
+              id: "mv_" + Date.now(),
+              date: new Date().toLocaleString("es-VE"),
+              type: "Cargo inicial",
+              amountUSD: amt,
+              note: `Cita ${target.serviceName}`,
+            },
+          ],
         });
       }
 
@@ -531,6 +725,158 @@ export default function App() {
         ),
       };
     });
+  };
+
+  // Agrupación de fiados por nombre y apellido del cliente
+  const fiadoClientsSummary = useMemo(() => {
+    const map = new Map();
+    for (const f of state.fiados || []) {
+      const key = (f.clientName || "Cliente").trim();
+      const total = Number(f.totalUSD ?? f.amountUSD ?? 0);
+      const rem = f.paid
+        ? 0
+        : Number(f.remainingUSD ?? f.amountUSD ?? total);
+      const current = map.get(key) || {
+        clientName: key,
+        totalUSD: 0,
+        remainingUSD: 0,
+        records: [],
+      };
+      current.totalUSD += total;
+      current.remainingUSD += rem;
+      current.records.push(f);
+      map.set(key, current);
+    }
+    return Array.from(map.values());
+  }, [state.fiados]);
+
+  const activeFiadoProfile = useMemo(() => {
+    if (!selectedFiadoClient) return null;
+    return (
+      fiadoClientsSummary.find((c) => c.clientName === selectedFiadoClient) ||
+      null
+    );
+  }, [fiadoClientsSummary, selectedFiadoClient]);
+
+  const applyAbonoToClient = (clientName, amountToPay, noteText, fullPay = false) => {
+    setState((prev) => {
+      let remainingBudget = fullPay ? Infinity : Number(amountToPay || 0);
+      if (!fullPay && (isNaN(remainingBudget) || remainingBudget <= 0)) {
+        return prev;
+      }
+
+      let appliedTotal = 0;
+      const updatedFiados = (prev.fiados || []).map((f) => {
+        if ((f.clientName || "").trim() !== clientName) return f;
+        const currentRem = f.paid
+          ? 0
+          : Number(f.remainingUSD ?? f.amountUSD ?? 0);
+        if (currentRem <= 0 || remainingBudget <= 0) return f;
+
+        const payNow = Math.min(currentRem, remainingBudget);
+        remainingBudget -= payNow;
+        appliedTotal += payNow;
+        const nextRem = Math.max(0, Number((currentRem - payNow).toFixed(2)));
+        const isNowPaid = nextRem <= 0.009;
+
+        const mv = {
+          id: "mv_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+          date: new Date().toLocaleString("es-VE"),
+          type: isNowPaid ? "Pago completo" : "Abono",
+          amountUSD: payNow,
+          note: noteText?.trim() || (isNowPaid ? "Saldo liquidado" : "Abono registrado"),
+        };
+
+        return {
+          ...f,
+          remainingUSD: nextRem,
+          paid: isNowPaid,
+          status: isNowPaid ? "pagado" : "abonado",
+          paidAt: isNowPaid ? new Date().toLocaleString("es-VE") : f.paidAt,
+          movements: [mv, ...(f.movements || [])],
+        };
+      });
+
+      if (appliedTotal <= 0) return prev;
+
+      const nextBase = { ...prev, fiados: updatedFiados };
+      return {
+        ...nextBase,
+        activityHistory: appendLog(
+          nextBase,
+          "Fiados",
+          `${fullPay ? "Pago completo" : "Abono"} de $${appliedTotal.toFixed(2)} registrado para ${clientName}`
+        ),
+      };
+    });
+    setAbonoAmount("");
+    setAbonoNote("");
+  };
+
+  const paidFiadosList = useMemo(
+    () =>
+      (state.fiados || []).filter(
+        (f) => f.paid || Number(f.remainingUSD ?? f.amountUSD ?? 0) <= 0.009
+      ),
+    [state.fiados]
+  );
+
+  const pendingFiadosUSD = useMemo(
+    () =>
+      (state.fiados || [])
+        .filter((f) => !f.paid)
+        .reduce(
+          (sum, f) => sum + Number(f.remainingUSD ?? f.amountUSD ?? 0),
+          0
+        ),
+    [state.fiados]
+  );
+
+  const syncBcvManual = async () => {
+    setBcvSyncMsg("Consultando tasa oficial...");
+    try {
+      const res = await fetch("https://ve.dolarapi.com/v1/dolares/oficial");
+      if (!res.ok) throw new Error("HTTP");
+      const data = await res.json();
+      const rate = Number(data?.promedio || data?.venta || data?.compra);
+      if (rate > 0) {
+        setBcvInput(String(rate));
+        const stamp = new Date().toLocaleString("es-VE");
+        setState((prev) => ({
+          ...prev,
+          bcvRate: rate,
+          bcvLastSync: stamp,
+          activityHistory: appendLog(
+            prev,
+            "BCV",
+            `Tasa BCV actualizada desde fuente oficial: Bs. ${rate.toFixed(2)}`
+          ),
+        }));
+        setBcvSyncMsg(`Actualizada a Bs. ${rate.toFixed(2)} (${stamp}).`);
+        return;
+      }
+      throw new Error("Sin valor");
+    } catch {
+      const manualVal = parseFloat(bcvInput);
+      if (!isNaN(manualVal) && manualVal > 0) {
+        const stamp = new Date().toLocaleString("es-VE");
+        setState((prev) => ({
+          ...prev,
+          bcvRate: manualVal,
+          bcvLastSync: stamp,
+          activityHistory: appendLog(
+            prev,
+            "BCV",
+            `Tasa BCV guardada manualmente: Bs. ${manualVal.toFixed(2)}`
+          ),
+        }));
+        setBcvSyncMsg(
+          "No hubo conexión directa con la API externa; se guardó tu tasa manual."
+        );
+      } else {
+        setBcvSyncMsg("Ingresa un número válido para actualizar la tasa.");
+      }
+    }
   };
 
   const handleImportFile = (e) => {
@@ -571,7 +917,6 @@ export default function App() {
           });
           setImportStatus(`Importado correctamente: ${file.name}`);
         } else {
-          // CSV simple: nombre,precioUSD,stock,descripcion
           const lines = text
             .split(/\r?\n/)
             .map((l) => l.trim())
@@ -595,13 +940,16 @@ export default function App() {
           }
           if (added.length > 0) {
             setState((prev) => {
-              const updated = { ...prev, products: [...added, ...prev.products] };
+              const updated = {
+                ...prev,
+                products: [...added, ...prev.products],
+              };
               return {
                 ...updated,
                 activityHistory: appendLog(
                   updated,
                   "Importar",
-                  `Importados ${added.length} ítem(s) desde ${file.name}`
+                  `Importados ${added.length} producto(s) desde ${file.name}`
                 ),
               };
             });
@@ -620,24 +968,6 @@ export default function App() {
     };
     reader.readAsText(file);
   };
-
-  const completedUSD = useMemo(
-    () =>
-      state.appointments
-        .filter((a) => a.status === "completada")
-        .reduce((sum, a) => sum + Number(a.priceUSD || 0), 0),
-    [state.appointments]
-  );
-
-  const pendingFiadosUSD = useMemo(
-    () =>
-      state.fiados
-        .filter((f) => !f.paid)
-        .reduce((sum, f) => sum + Number(f.amountUSD || 0), 0),
-    [state.fiados]
-  );
-
-  const commission1PercentUSD = completedUSD * 0.01;
 
   const filteredLogs = useMemo(() => {
     const q = historyFilter.trim().toLowerCase();
@@ -679,13 +1009,13 @@ export default function App() {
   ];
 
   const glassCard =
-    "rounded-3xl border border-white/15 bg-white/[0.07] backdrop-blur-2xl shadow-2xl";
+    "rounded-3xl border border-amber-200/15 bg-[#121216]/80 backdrop-blur-2xl shadow-2xl";
 
   return (
     <div
       className="min-h-screen pb-28 text-zinc-100 bg-[#08080A] bg-cover bg-center"
       style={{
-        backgroundImage: `linear-gradient(to bottom, rgba(8,8,10,0.82), rgba(8,8,10,0.96)), url(${state.bgImage})`,
+        backgroundImage: `linear-gradient(to bottom, rgba(8,8,10,0.84), rgba(8,8,10,0.96)), url(${state.bgImage})`,
       }}
     >
       {/* Cabecera Superior */}
@@ -693,7 +1023,8 @@ export default function App() {
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
           <div>
             <span className="text-[10px] uppercase tracking-[0.22em] text-amber-300 font-semibold">
-              BCV: Bs. {Number(state.bcvRate).toFixed(2)}
+              BCV: Bs. {Number(state.bcvRate).toFixed(2)} •{" "}
+              {isConfirmBlocked ? "COMISIÓN PENDIENTE" : "ACTIVO"}
             </span>
             <h1 className="text-sm sm:text-base font-bold tracking-tight">
               Barber Studio Rodriguez
@@ -726,7 +1057,7 @@ export default function App() {
 
         {/* Barra de Navegación Superior Interactiva del Panel Admin */}
         {mode === "admin" && adminUnlocked && (
-          <div className="border-t border-white/10 bg-black/50">
+          <div className="border-t border-white/10 bg-black/55">
             <div className="max-w-3xl mx-auto px-3 py-2 flex items-center gap-1.5 overflow-x-auto">
               {adminSections.map(([key, label]) => {
                 const active = adminTab === key;
@@ -752,48 +1083,114 @@ export default function App() {
       <main className="max-w-3xl mx-auto px-4 pt-5 space-y-5">
         {mode === "admin" ? (
           !adminUnlocked ? (
+            /* Teclado Numérico PIN Maestro */
             <section
-              className={`${glassCard} p-6 max-w-sm mx-auto space-y-4 text-center`}
+              className={`${glassCard} p-6 max-w-xs mx-auto space-y-4 text-center`}
             >
-              <h2 className="text-lg font-bold">Panel Administrativo</h2>
-              <p className="text-xs text-zinc-400">Ingresa tu PIN de acceso</p>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (pinInput === ADMIN_PIN) {
-                    setAdminUnlocked(true);
-                    setPinError("");
-                    setState((prev) => ({
-                      ...prev,
-                      activityHistory: appendLog(
-                        prev,
-                        "Admin",
-                        "Acceso al panel administrativo desbloqueado"
-                      ),
-                    }));
-                  } else {
-                    setPinError("PIN incorrecto");
-                  }
-                }}
-                className="space-y-3"
-              >
-                <input
-                  type="password"
-                  maxLength={4}
-                  inputMode="numeric"
-                  value={pinInput}
-                  onChange={(e) => setPinInput(e.target.value)}
-                  placeholder="••••"
-                  className="w-full text-center tracking-[0.5em] text-lg px-4 py-2.5 rounded-2xl bg-black/50 border border-white/20"
-                />
-                {pinError && <p className="text-xs text-rose-400">{pinError}</p>}
+              <span className="text-[10px] uppercase tracking-[0.25em] text-zinc-400 font-semibold">
+                ACCESO RESTRINGIDO
+              </span>
+              <h2 className="text-xl font-serif font-bold">
+                Panel del barbero
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Ingresa el PIN maestro de 4 dígitos para abrir la agenda, las
+                finanzas y los fiados.
+              </p>
+
+              <div className="flex justify-center gap-3 py-1">
+                {[0, 1, 2, 3].map((idx) => (
+                  <span
+                    key={idx}
+                    className={`h-3 w-3 rounded-full border ${
+                      pinInput.length > idx
+                        ? "bg-amber-300 border-amber-300"
+                        : "border-white/30 bg-transparent"
+                    }`}
+                  />
+                ))}
+              </div>
+
+              {pinError && <p className="text-xs text-rose-400">{pinError}</p>}
+
+              <div className="grid grid-cols-3 gap-2 text-sm font-semibold">
+                {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((num) => (
+                  <button
+                    key={num}
+                    type="button"
+                    onClick={() => {
+                      if (pinInput.length >= 4) return;
+                      const next = pinInput + num;
+                      setPinInput(next);
+                      setPinError("");
+                      if (next.length === 4) {
+                        if (next === (state.adminPin || DEFAULT_PIN)) {
+                          setAdminUnlocked(true);
+                          setPinInput("");
+                          setState((prev) => ({
+                            ...prev,
+                            activityHistory: appendLog(
+                              prev,
+                              "Admin",
+                              "Acceso al panel del barbero desbloqueado con PIN"
+                            ),
+                          }));
+                        } else {
+                          setPinError("PIN incorrecto");
+                          setTimeout(() => setPinInput(""), 350);
+                        }
+                      }
+                    }}
+                    className="py-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/10"
+                  >
+                    {num}
+                  </button>
+                ))}
                 <button
-                  type="submit"
-                  className="w-full py-2.5 rounded-2xl text-xs font-bold bg-amber-300 text-zinc-950"
+                  type="button"
+                  onClick={() => {
+                    setPinInput("");
+                    setPinError("");
+                  }}
+                  className="py-3 rounded-2xl text-[11px] uppercase tracking-wider text-zinc-400 bg-white/[0.04] border border-white/10"
                 >
-                  Desbloquear
+                  LIMPIAR
                 </button>
-              </form>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (pinInput.length >= 4) return;
+                    const next = pinInput + "0";
+                    setPinInput(next);
+                    if (next.length === 4) {
+                      if (next === (state.adminPin || DEFAULT_PIN)) {
+                        setAdminUnlocked(true);
+                        setPinInput("");
+                      } else {
+                        setPinError("PIN incorrecto");
+                        setTimeout(() => setPinInput(""), 350);
+                      }
+                    }
+                  }}
+                  className="py-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/10"
+                >
+                  0
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPinInput((p) => p.slice(0, -1));
+                    setPinError("");
+                  }}
+                  className="py-3 rounded-2xl text-xs bg-white/[0.04] border border-white/10"
+                >
+                  ⌫
+                </button>
+              </div>
+
+              <p className="text-[11px] text-zinc-500">
+                PIN inicial {DEFAULT_PIN} • cámbialo en Configuración
+              </p>
             </section>
           ) : (
             <section className={`${glassCard} p-4 sm:p-5 space-y-4`}>
@@ -812,10 +1209,26 @@ export default function App() {
                 </button>
               </div>
 
+              {isConfirmBlocked && (
+                <div className="p-3 rounded-2xl bg-rose-500/15 border border-rose-400/40 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <b>Bloqueo activo:</b> No se ha liquidado la comisión del{" "}
+                    {commRate}% (${commissionDueUSD.toFixed(2)}) del día{" "}
+                    {todayKey}. Confirmar citas está bloqueado hasta liberarla.
+                  </span>
+                  <button
+                    onClick={() => setAdminTab("comisiones")}
+                    className="px-3 py-1.5 rounded-xl font-bold bg-amber-300 text-zinc-950"
+                  >
+                    Ir a Comisiones
+                  </button>
+                </div>
+              )}
+
               {adminTab === "resumen" && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                   <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10">
-                    <p className="text-zinc-400">Completado</p>
+                    <p className="text-zinc-400">Generado</p>
                     <p className="text-base font-extrabold text-white mt-0.5">
                       ${completedUSD.toFixed(2)}
                     </p>
@@ -831,19 +1244,19 @@ export default function App() {
                     </p>
                   </div>
                   <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10">
-                    <p className="text-zinc-400">Citas Totales</p>
+                    <p className="text-zinc-400">Citas</p>
                     <p className="text-base font-extrabold text-white mt-0.5">
                       {state.appointments.length}
                     </p>
-                    <p className="text-zinc-400">Turnos de 30m</p>
+                    <p className="text-zinc-400">Bloques 30m</p>
                   </div>
                   <div className="p-3.5 rounded-2xl bg-black/40 border border-amber-300/30">
-                    <p className="text-amber-300">Comisión 1%</p>
+                    <p className="text-amber-300">Comisión ({commRate}%)</p>
                     <p className="text-base font-extrabold text-amber-300 mt-0.5">
-                      ${commission1PercentUSD.toFixed(2)}
+                      ${commissionDueUSD.toFixed(2)}
                     </p>
                     <p className="text-zinc-400">
-                      Bs. {toBs(commission1PercentUSD)}
+                      {isTodayCommissionSettled ? "Liberada hoy" : "Pendiente hoy"}
                     </p>
                   </div>
                 </div>
@@ -852,56 +1265,82 @@ export default function App() {
               {adminTab === "agenda" && (
                 <div className="space-y-4 text-xs">
                   <div className="space-y-2">
-                    <h3 className="font-bold text-sm">Citas Agendadas</h3>
+                    <h3 className="font-bold text-sm">
+                      Citas y Autopagos por Confirmar
+                    </h3>
                     {state.appointments.length === 0 ? (
                       <p className="text-zinc-400">Sin citas todavía.</p>
                     ) : (
                       state.appointments.map((a) => (
                         <div
                           key={a.id}
-                          className="p-3 rounded-2xl bg-black/40 border border-white/10 flex flex-wrap items-center justify-between gap-2"
+                          className="p-3.5 rounded-2xl bg-black/40 border border-white/10 space-y-2"
                         >
-                          <div>
-                            <p className="font-bold text-white">
-                              {a.clientName} — {a.serviceName} (${a.priceUSD})
-                            </p>
-                            <p className="text-zinc-400">
-                              {a.date} • {a.time}{" "}
-                              {a.modelStyle ? `• Modelo: ${a.modelStyle}` : ""}{" "}
-                              • <span className="text-amber-300">{a.status}</span>
-                            </p>
-                          </div>
-                          <div className="flex gap-1.5">
-                            <button
-                              onClick={() =>
-                                updateAppointmentStatus(a.id, "completada")
-                              }
-                              className="px-2.5 py-1 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
-                            >
-                              Completada
-                            </button>
-                            <button
-                              onClick={() =>
-                                updateAppointmentStatus(a.id, "fiado")
-                              }
-                              className="px-2.5 py-1 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-400/30"
-                            >
-                              Fiado
-                            </button>
-                            <button
-                              onClick={() =>
-                                updateAppointmentStatus(a.id, "cancelada")
-                              }
-                              className="px-2.5 py-1 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-400/30"
-                            >
-                              Cancelar
-                            </button>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <p className="font-bold text-white">
+                                {a.clientName} — {a.serviceName} (${a.priceUSD})
+                              </p>
+                              <p className="text-zinc-400">
+                                {a.date} • {a.time} •{" "}
+                                <span className="text-amber-300 font-semibold">
+                                  {a.status}
+                                </span>
+                              </p>
+                              {a.reference && (
+                                <p className="text-zinc-300 mt-0.5">
+                                  Ref: <b>{a.reference}</b> • Cédula:{" "}
+                                  <b>{a.cedula}</b> • {a.paymentChannel} •{" "}
+                                  {a.hasReceipt
+                                    ? "Con captura"
+                                    : "Sin captura"}
+                                </p>
+                              )}
+                              {a.note && (
+                                <p className="text-amber-200/90 mt-0.5">
+                                  Nota del cliente: "{a.note}"
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex gap-1.5">
+                              <button
+                                disabled={isConfirmBlocked}
+                                onClick={() =>
+                                  updateAppointmentStatus(a.id, "completada")
+                                }
+                                className={`px-2.5 py-1 rounded-xl border ${
+                                  isConfirmBlocked
+                                    ? "bg-white/5 text-zinc-500 border-white/10 cursor-not-allowed"
+                                    : "bg-emerald-500/20 text-emerald-300 border-emerald-400/30"
+                                }`}
+                              >
+                                Confirmar cita
+                              </button>
+                              <button
+                                onClick={() =>
+                                  updateAppointmentStatus(a.id, "fiado")
+                                }
+                                className="px-2.5 py-1 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-400/30"
+                              >
+                                Fiado
+                              </button>
+                              <button
+                                onClick={() =>
+                                  updateAppointmentStatus(a.id, "cancelada")
+                                }
+                                className="px-2.5 py-1 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-400/30"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
                           </div>
                         </div>
                       ))
                     )}
                   </div>
 
+                  {/* Horario base, almuerzo y días con menos horas */}
                   <div className="border-t border-white/10 pt-3 space-y-3">
                     <p className="font-bold text-sm">
                       Bloques de 30 min, Almuerzo y Días con Menos Horas
@@ -967,7 +1406,7 @@ export default function App() {
                           activityHistory: appendLog(
                             prev,
                             "Agenda",
-                            `Horario base actualizado (${schedForm.openHour}-${schedForm.closeHour}, almuerzo ${schedForm.lunchStart}-${schedForm.lunchEnd})`
+                            `Horario actualizado (${schedForm.openHour}-${schedForm.closeHour})`
                           ),
                         }))
                       }
@@ -1023,8 +1462,8 @@ export default function App() {
 
               {adminTab === "finanzas" && (
                 <div className="space-y-4 text-xs">
-                  <div className="flex gap-2 items-end">
-                    <div className="flex-1">
+                  <div className="flex flex-wrap gap-2 items-end">
+                    <div className="flex-1 min-w-[160px]">
                       <label className="text-zinc-400 block mb-1">
                         Tasa BCV (Bs. por USD)
                       </label>
@@ -1037,35 +1476,32 @@ export default function App() {
                       />
                     </div>
                     <button
-                      onClick={() => {
-                        const v = parseFloat(bcvInput);
-                        if (!isNaN(v) && v > 0) {
-                          setState((prev) => ({
-                            ...prev,
-                            bcvRate: v,
-                            activityHistory: appendLog(
-                              prev,
-                              "Finanzas",
-                              `Tasa BCV actualizada a Bs. ${v.toFixed(2)}`
-                            ),
-                          }));
-                        }
-                      }}
+                      type="button"
+                      onClick={syncBcvManual}
                       className="px-4 py-2 rounded-xl font-bold bg-amber-300 text-zinc-950"
                     >
-                      Actualizar BCV
+                      Sincronizar / Guardar BCV
                     </button>
                   </div>
+                  {bcvSyncMsg && (
+                    <p className="text-emerald-300">{bcvSyncMsg}</p>
+                  )}
+                  {state.bcvLastSync && (
+                    <p className="text-zinc-400">
+                      Última actualización: {state.bcvLastSync}
+                    </p>
+                  )}
+
                   <div className="grid grid-cols-2 gap-3">
                     <div className="p-4 rounded-2xl bg-black/40 border border-white/10">
-                      <p className="text-zinc-400">Ingresos Completados</p>
+                      <p className="text-zinc-400">Generado</p>
                       <p className="text-base font-bold">
                         ${completedUSD.toFixed(2)}
                       </p>
                       <p className="text-zinc-400">Bs. {toBs(completedUSD)}</p>
                     </div>
                     <div className="p-4 rounded-2xl bg-black/40 border border-white/10">
-                      <p className="text-zinc-400">Por Cobrar en Fiados</p>
+                      <p className="text-zinc-400">Fiados Pendientes</p>
                       <p className="text-base font-bold text-amber-300">
                         ${pendingFiadosUSD.toFixed(2)}
                       </p>
@@ -1078,110 +1514,309 @@ export default function App() {
               )}
 
               {adminTab === "fiados" && (
-                <div className="space-y-3 text-xs">
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const amt = parseFloat(fiadoForm.amountUSD);
-                      if (!fiadoForm.clientName.trim() || isNaN(amt) || amt <= 0)
-                        return;
-                      setState((prev) => ({
-                        ...prev,
-                        fiados: [
-                          {
-                            id: "f_" + Date.now(),
-                            clientName: fiadoForm.clientName.trim(),
-                            amountUSD: amt,
-                            note: fiadoForm.note.trim() || "Servicio fiado",
-                            date: selectedDateStr,
-                            paid: false,
-                          },
-                          ...prev.fiados,
-                        ],
-                        activityHistory: appendLog(
-                          prev,
-                          "Fiados",
-                          `Fiado registrado: ${fiadoForm.clientName.trim()} por $${amt.toFixed(2)}`
-                        ),
-                      }));
-                      setFiadoForm({ clientName: "", amountUSD: "", note: "" });
-                    }}
-                    className="grid grid-cols-1 sm:grid-cols-3 gap-2"
-                  >
-                    <input
-                      type="text"
-                      placeholder="Nombre del cliente"
-                      value={fiadoForm.clientName}
-                      onChange={(e) =>
-                        setFiadoForm({ ...fiadoForm, clientName: e.target.value })
-                      }
-                      className="px-3 py-2 rounded-xl bg-black/50 border border-white/15"
-                    />
-                    <input
-                      type="number"
-                      step="0.01"
-                      placeholder="Monto USD"
-                      value={fiadoForm.amountUSD}
-                      onChange={(e) =>
-                        setFiadoForm({ ...fiadoForm, amountUSD: e.target.value })
-                      }
-                      className="px-3 py-2 rounded-xl bg-black/50 border border-white/15"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Detalle"
-                      value={fiadoForm.note}
-                      onChange={(e) =>
-                        setFiadoForm({ ...fiadoForm, note: e.target.value })
-                      }
-                      className="px-3 py-2 rounded-xl bg-black/50 border border-white/15"
-                    />
+                <div className="space-y-4 text-xs">
+                  <div className="flex gap-2">
                     <button
-                      type="submit"
-                      className="sm:col-span-3 py-2 rounded-xl font-bold bg-amber-300 text-zinc-950"
+                      type="button"
+                      onClick={() => setFiadosView("pendientes")}
+                      className={`px-3.5 py-1.5 rounded-xl font-semibold ${
+                        fiadosView === "pendientes"
+                          ? "bg-amber-300 text-zinc-950"
+                          : "bg-white/10 text-zinc-300"
+                      }`}
                     >
-                      Registrar Fiado
+                      Clientes ({fiadoClientsSummary.length})
                     </button>
-                  </form>
-
-                  {state.fiados.map((f) => (
-                    <div
-                      key={f.id}
-                      className="p-3 rounded-2xl bg-black/40 border border-white/10 flex items-center justify-between"
+                    <button
+                      type="button"
+                      onClick={() => setFiadosView("pagados")}
+                      className={`px-3.5 py-1.5 rounded-xl font-semibold ${
+                        fiadosView === "pagados"
+                          ? "bg-emerald-300 text-zinc-950"
+                          : "bg-white/10 text-zinc-300"
+                      }`}
                     >
-                      <div>
-                        <p className="font-bold">
-                          {f.clientName} — ${Number(f.amountUSD).toFixed(2)} (Bs.{" "}
-                          {toBs(f.amountUSD)})
-                        </p>
-                        <p className="text-zinc-400">{f.note}</p>
-                      </div>
-                      {f.paid ? (
-                        <span className="text-emerald-300 font-semibold">
-                          Pagado
-                        </span>
-                      ) : (
-                        <button
-                          onClick={() =>
-                            setState((prev) => ({
-                              ...prev,
-                              fiados: prev.fiados.map((item) =>
-                                item.id === f.id ? { ...item, paid: true } : item
-                              ),
-                              activityHistory: appendLog(
-                                prev,
-                                "Fiados",
-                                `Fiado cobrado a ${f.clientName} ($${Number(f.amountUSD).toFixed(2)})`
-                              ),
-                            }))
+                      Pagados ({paidFiadosList.length})
+                    </button>
+                  </div>
+
+                  {fiadosView === "pendientes" ? (
+                    <>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const amt = parseFloat(fiadoForm.amountUSD);
+                          if (!fiadoForm.clientName.trim() || isNaN(amt) || amt <= 0)
+                            return;
+                          const name = fiadoForm.clientName.trim();
+                          setState((prev) => ({
+                            ...prev,
+                            fiados: [
+                              {
+                                id: "f_" + Date.now(),
+                                clientName: name,
+                                totalUSD: amt,
+                                remainingUSD: amt,
+                                note: fiadoForm.note.trim() || "Fiado registrado",
+                                date: selectedDateStr,
+                                paid: false,
+                                status: "pendiente",
+                                movements: [
+                                  {
+                                    id: "mv_" + Date.now(),
+                                    date: new Date().toLocaleString("es-VE"),
+                                    type: "Cargo inicial",
+                                    amountUSD: amt,
+                                    note:
+                                      fiadoForm.note.trim() || "Fiado registrado",
+                                  },
+                                ],
+                              },
+                              ...prev.fiados,
+                            ],
+                            activityHistory: appendLog(
+                              prev,
+                              "Fiados",
+                              `Fiado creado para ${name} por $${amt.toFixed(2)}`
+                            ),
+                          }));
+                          setSelectedFiadoClient(name);
+                          setFiadoForm({ clientName: "", amountUSD: "", note: "" });
+                        }}
+                        className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+                      >
+                        <input
+                          type="text"
+                          placeholder="Nombre y apellido del cliente"
+                          value={fiadoForm.clientName}
+                          onChange={(e) =>
+                            setFiadoForm({
+                              ...fiadoForm,
+                              clientName: e.target.value,
+                            })
                           }
-                          className="px-3 py-1 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
+                          className="px-3 py-2 rounded-xl bg-black/50 border border-white/15"
+                        />
+                        <input
+                          type="number"
+                          step="0.01"
+                          placeholder="Monto USD"
+                          value={fiadoForm.amountUSD}
+                          onChange={(e) =>
+                            setFiadoForm({
+                              ...fiadoForm,
+                              amountUSD: e.target.value,
+                            })
+                          }
+                          className="px-3 py-2 rounded-xl bg-black/50 border border-white/15"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Detalle / corte"
+                          value={fiadoForm.note}
+                          onChange={(e) =>
+                            setFiadoForm({ ...fiadoForm, note: e.target.value })
+                          }
+                          className="px-3 py-2 rounded-xl bg-black/50 border border-white/15"
+                        />
+                        <button
+                          type="submit"
+                          className="sm:col-span-3 py-2 rounded-xl font-bold bg-amber-300 text-zinc-950"
                         >
-                          Cobrar
+                          Agregar Fiado a Cliente
                         </button>
+                      </form>
+
+                      {/* Lista de clientes: toca para abrir perfil */}
+                      <div className="space-y-2">
+                        <p className="text-zinc-400">
+                          Toca el nombre y apellido del cliente para abrir su
+                          perfil, abonar o pagar completo:
+                        </p>
+                        {fiadoClientsSummary.length === 0 ? (
+                          <p className="text-zinc-500">
+                            No hay clientes con fiados registrados.
+                          </p>
+                        ) : (
+                          fiadoClientsSummary.map((c) => {
+                            const isSelected =
+                              selectedFiadoClient === c.clientName;
+                            return (
+                              <button
+                                key={c.clientName}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedFiadoClient(c.clientName)
+                                }
+                                className={`w-full text-left p-3.5 rounded-2xl border flex items-center justify-between transition ${
+                                  isSelected
+                                    ? "bg-amber-300/15 border-amber-300"
+                                    : "bg-black/40 border-white/10 hover:border-white/25"
+                                }`}
+                              >
+                                <div>
+                                  <p className="font-bold text-sm text-white">
+                                    {c.clientName}
+                                  </p>
+                                  <p className="text-zinc-400">
+                                    Total: ${c.totalUSD.toFixed(2)} •{" "}
+                                    {c.remainingUSD <= 0.009
+                                      ? "Pagado"
+                                      : "Pendiente"}
+                                  </p>
+                                </div>
+                                <div className="text-right">
+                                  <p className="font-extrabold text-amber-300">
+                                    Resta: ${c.remainingUSD.toFixed(2)}
+                                  </p>
+                                  <p className="text-zinc-400">
+                                    Bs. {toBs(c.remainingUSD)}
+                                  </p>
+                                </div>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      {/* Perfil del cliente seleccionado */}
+                      {activeFiadoProfile && (
+                        <div className="p-4 rounded-2xl bg-black/55 border border-amber-300/35 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <span className="text-[10px] uppercase tracking-wider text-amber-300">
+                                Perfil de Cliente
+                              </span>
+                              <h3 className="text-base font-bold">
+                                {activeFiadoProfile.clientName}
+                              </h3>
+                            </div>
+                            <div className="text-right">
+                              <p className="font-extrabold text-amber-300">
+                                Saldo: ${activeFiadoProfile.remainingUSD.toFixed(2)}
+                              </p>
+                              <p className="text-zinc-400">
+                                Bs. {toBs(activeFiadoProfile.remainingUSD)}
+                              </p>
+                            </div>
+                          </div>
+
+                          {activeFiadoProfile.remainingUSD > 0.009 && (
+                            <div className="space-y-2">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  placeholder="Monto del abono en USD"
+                                  value={abonoAmount}
+                                  onChange={(e) =>
+                                    setAbonoAmount(e.target.value)
+                                  }
+                                  className="px-3 py-2 rounded-xl bg-black/60 border border-white/15"
+                                />
+                                <input
+                                  type="text"
+                                  placeholder="Nota del pago / abono"
+                                  value={abonoNote}
+                                  onChange={(e) => setAbonoNote(e.target.value)}
+                                  className="px-3 py-2 rounded-xl bg-black/60 border border-white/15"
+                                />
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    applyAbonoToClient(
+                                      activeFiadoProfile.clientName,
+                                      parseFloat(abonoAmount),
+                                      abonoNote,
+                                      false
+                                    )
+                                  }
+                                  className="px-4 py-2 rounded-xl font-bold bg-amber-300 text-zinc-950"
+                                >
+                                  Registrar Abono
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    applyAbonoToClient(
+                                      activeFiadoProfile.clientName,
+                                      activeFiadoProfile.remainingUSD,
+                                      abonoNote || "Pago completo",
+                                      true
+                                    )
+                                  }
+                                  className="px-4 py-2 rounded-xl font-bold bg-emerald-400 text-zinc-950"
+                                >
+                                  Pagar Completo
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Historial de pagos y estados del cliente */}
+                          <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                            <p className="font-semibold text-zinc-300">
+                              Historial de pagos y estados
+                            </p>
+                            {activeFiadoProfile.records.flatMap((rec) =>
+                              (rec.movements || []).map((mv) => (
+                                <div
+                                  key={mv.id}
+                                  className="p-2.5 rounded-xl bg-white/[0.04] flex items-center justify-between"
+                                >
+                                  <div>
+                                    <p className="font-semibold text-white">
+                                      {mv.type} — ${Number(mv.amountUSD).toFixed(2)}
+                                    </p>
+                                    <p className="text-zinc-400">
+                                      {mv.note} • {mv.date}
+                                    </p>
+                                  </div>
+                                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-amber-300">
+                                    {rec.paid ? "Pagado" : "Abonado / Pendiente"}
+                                  </span>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    /* Sección Pagados */
+                    <div className="space-y-2">
+                      <p className="font-bold text-sm text-emerald-300">
+                        Fiados Pagados / Liquidados
+                      </p>
+                      {paidFiadosList.length === 0 ? (
+                        <p className="text-zinc-400">
+                          Aún no hay fiados pagados por completo.
+                        </p>
+                      ) : (
+                        paidFiadosList.map((f) => (
+                          <div
+                            key={f.id}
+                            className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-400/25 flex items-center justify-between"
+                          >
+                            <div>
+                              <p className="font-bold text-white">
+                                {f.clientName} — $
+                                {Number(f.totalUSD ?? f.amountUSD).toFixed(2)}
+                              </p>
+                              <p className="text-zinc-300">
+                                {f.note} • Pagado: {f.paidAt || "Completado"}
+                              </p>
+                            </div>
+                            <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-400 text-zinc-950">
+                              Pagado
+                            </span>
+                          </div>
+                        ))
                       )}
                     </div>
-                  ))}
+                  )}
                 </div>
               )}
 
@@ -1220,21 +1855,30 @@ export default function App() {
                         }
                         className="px-3 py-2 rounded-xl bg-black/50 border border-white/15"
                       />
-                      <input
-                        type="url"
-                        placeholder="URL de foto (https://...)"
-                        value={cutForm.img}
-                        onChange={(e) =>
-                          setCutForm({ ...cutForm, img: e.target.value })
-                        }
-                        className="px-3 py-2 rounded-xl bg-black/50 border border-white/15"
-                      />
+                      <label className="px-3 py-2 rounded-xl bg-black/50 border border-white/15 cursor-pointer flex items-center justify-between text-zinc-300">
+                        <span>
+                          {cutForm.img
+                            ? "Foto cargada desde galería ✓"
+                            : "Subir foto desde galería"}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const dataUrl = await readImageFileAsDataUrl(file);
+                            setCutForm((prev) => ({ ...prev, img: dataUrl }));
+                          }}
+                        />
+                      </label>
                     </div>
                     <div className="flex gap-2">
                       <button
+                        type="button"
                         onClick={() => {
-                          if (!cutForm.title.trim() || !cutForm.img.trim())
-                            return;
+                          if (!cutForm.title.trim() || !cutForm.img) return;
                           const item = {
                             id: "cut_" + Date.now(),
                             title: cutForm.title.trim(),
@@ -1243,7 +1887,7 @@ export default function App() {
                             modelStyle:
                               cutForm.modelStyle.trim() || cutForm.title.trim(),
                             serviceId: cutForm.serviceId,
-                            img: cutForm.img.trim(),
+                            img: cutForm.img,
                             createdAt: Date.now(),
                           };
                           setState((prev) => ({
@@ -1255,13 +1899,14 @@ export default function App() {
                               `Publicado corte del día "${item.title}" (${item.badge}) por 24h`
                             ),
                           }));
-                          setCutForm({ ...cutForm, title: "", img: "" });
+                          setCutForm((prev) => ({ ...prev, title: "", img: "" }));
                         }}
                         className="px-4 py-2 rounded-xl font-bold bg-amber-300 text-zinc-950"
                       >
                         Publicar Foto (24h)
                       </button>
                       <button
+                        type="button"
                         onClick={() =>
                           setState((prev) => ({
                             ...prev,
@@ -1280,13 +1925,15 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Agregar Producto */}
-                  <div className="border-t border-white/10 pt-3 space-y-2">
-                    <p className="font-bold text-sm">Agregar Producto</p>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {/* Agregar Producto con foto desde galería */}
+                  <div className="border-t border-white/10 pt-3 space-y-2.5">
+                    <p className="font-bold text-sm">
+                      Agregar Producto (Foto desde Galería)
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <input
                         type="text"
-                        placeholder="Nombre producto"
+                        placeholder="Nombre del producto"
                         value={newProduct.name}
                         onChange={(e) =>
                           setNewProduct({ ...newProduct, name: e.target.value })
@@ -1307,25 +1954,54 @@ export default function App() {
                         className="px-3 py-2 rounded-xl bg-black/50 border border-white/15"
                       />
                       <input
-                        type="url"
-                        placeholder="URL imagen (opcional)"
-                        value={newProduct.img}
+                        type="number"
+                        placeholder="Stock disponible"
+                        value={newProduct.stock}
                         onChange={(e) =>
-                          setNewProduct({ ...newProduct, img: e.target.value })
+                          setNewProduct({ ...newProduct, stock: e.target.value })
                         }
                         className="px-3 py-2 rounded-xl bg-black/50 border border-white/15"
                       />
+                      <label className="px-3 py-2 rounded-xl bg-black/50 border border-white/15 cursor-pointer flex items-center justify-between text-zinc-300">
+                        <span>
+                          {newProduct.img
+                            ? "Imagen seleccionada ✓"
+                            : "Elegir foto de galería"}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const dataUrl = await readImageFileAsDataUrl(file);
+                            setNewProduct((prev) => ({ ...prev, img: dataUrl }));
+                          }}
+                        />
+                      </label>
                     </div>
+                    <input
+                      type="text"
+                      placeholder="Descripción corta (opcional)"
+                      value={newProduct.desc}
+                      onChange={(e) =>
+                        setNewProduct({ ...newProduct, desc: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15"
+                    />
                     <button
+                      type="button"
                       onClick={() => {
                         const pUSD = parseFloat(newProduct.priceUSD);
-                        if (!newProduct.name.trim() || isNaN(pUSD)) return;
+                        if (!newProduct.name.trim() || isNaN(pUSD) || pUSD <= 0)
+                          return;
                         const prod = {
                           id: "p_" + Date.now(),
                           name: newProduct.name.trim(),
                           priceUSD: pUSD,
                           stock: parseInt(newProduct.stock || "5", 10) || 5,
-                          img: newProduct.img.trim() || INITIAL_PRODUCTS[0].img,
+                          img: newProduct.img || INITIAL_PRODUCTS[0].img,
                           desc: newProduct.desc.trim() || "Producto de barbería",
                         };
                         setState((prev) => ({
@@ -1356,11 +2032,11 @@ export default function App() {
               {adminTab === "importar" && (
                 <div className="space-y-3 text-xs">
                   <p className="font-bold text-sm">
-                    Importar Archivos (JSON de respaldo o CSV de productos)
+                    Importar Archivos (JSON o CSV)
                   </p>
                   <p className="text-zinc-400">
-                    Puedes cargar un archivo `.json` con datos del negocio o un
-                    `.csv` con columnas `nombre,precioUSD,stock,descripcion`.
+                    Carga un `.json` de respaldo o un `.csv` con columnas
+                    `nombre,precioUSD,stock,descripcion`.
                   </p>
                   <input
                     type="file"
@@ -1375,55 +2051,239 @@ export default function App() {
               )}
 
               {adminTab === "comisiones" && (
-                <div className="space-y-3 text-xs">
-                  <p className="font-bold text-sm">
-                    Cálculo de Comisión (1% sobre citas completadas)
-                  </p>
-                  <div className="p-4 rounded-2xl bg-black/40 border border-amber-300/30 space-y-1">
-                    <p className="text-zinc-400">
-                      Base completada: ${completedUSD.toFixed(2)} (Bs.{" "}
-                      {toBs(completedUSD)})
+                <div className="space-y-4 text-xs">
+                  <div className="p-4 rounded-2xl bg-black/45 border border-amber-300/35 space-y-2">
+                    <p className="font-bold text-sm text-amber-300">
+                      Comisión del Desarrollador ({commRate}% diario)
                     </p>
-                    <p className="text-lg font-extrabold text-amber-300">
-                      Comisión 1%: ${commission1PercentUSD.toFixed(2)}
+                    <p className="text-zinc-300">
+                      Monto a liquidar hoy ({todayKey}):{" "}
+                      <b>${commissionDueUSD.toFixed(2)}</b> (Bs.{" "}
+                      {toBs(commissionDueUSD)})
                     </p>
-                    <p className="text-sm font-semibold text-white">
-                      Equivalente en Bs.: Bs. {toBs(commission1PercentUSD)}
-                    </p>
+                    <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10 space-y-1">
+                      <p className="font-semibold text-white">
+                        {state.devBank.holderName}
+                      </p>
+                      <p className="text-zinc-300">
+                        Cédula / ID: <b>{state.devBank.idNumber}</b> • Banco:{" "}
+                        <b>{state.devBank.bankName}</b>
+                      </p>
+                      <p className="text-zinc-300">
+                        Teléfono / Cuenta: <b>{state.devBank.phoneOrAccount}</b>
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setState((prev) => ({
+                            ...prev,
+                            settledCommissionDays: {
+                              ...(prev.settledCommissionDays || {}),
+                              [todayKey]: new Date().toLocaleString("es-VE"),
+                            },
+                            activityHistory: appendLog(
+                              prev,
+                              "Comisiones",
+                              `Comisión del ${commRate}% ($${commissionDueUSD.toFixed(2)}) liberada/liquidada para ${todayKey}`
+                            ),
+                          }))
+                        }
+                        className="px-4 py-2 rounded-xl font-extrabold bg-emerald-400 text-zinc-950"
+                      >
+                        Liberar / Liquidar Comisión del Día
+                      </button>
+                      <span
+                        className={`px-3 py-1.5 rounded-xl font-semibold ${
+                          isTodayCommissionSettled
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : "bg-rose-500/20 text-rose-300"
+                        }`}
+                      >
+                        {isTodayCommissionSettled
+                          ? "Al día — Confirmación habilitada"
+                          : "Pendiente — Confirmación bloqueada"}
+                      </span>
+                    </div>
                   </div>
                 </div>
               )}
 
               {adminTab === "configuracion" && (
-                <div className="space-y-3 text-xs">
-                  <label className="text-zinc-400 block">
-                    Imagen de fondo de la web (Liquid Glass)
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="url"
-                      value={bgInput}
-                      onChange={(e) => setBgInput(e.target.value)}
-                      className="flex-1 px-3 py-2 rounded-xl bg-black/50 border border-white/15"
-                    />
-                    <button
-                      onClick={() => {
-                        if (bgInput.trim()) {
+                <div className="space-y-5 text-xs">
+                  {/* Fondo desde galería */}
+                  <div className="space-y-2">
+                    <p className="font-bold text-sm">
+                      Fondo de Pantalla (Foto de tu Barbería desde Galería)
+                    </p>
+                    <label className="w-full p-3 rounded-2xl bg-black/50 border border-white/15 cursor-pointer flex items-center justify-between text-zinc-200">
+                      <span>Seleccionar foto de la barbería en tu galería</span>
+                      <span className="px-3 py-1 rounded-xl bg-amber-300 text-zinc-950 font-bold">
+                        Elegir foto
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const dataUrl = await readImageFileAsDataUrl(
+                            file,
+                            1400,
+                            0.78
+                          );
                           setState((prev) => ({
                             ...prev,
-                            bgImage: bgInput.trim(),
+                            bgImage: dataUrl,
                             activityHistory: appendLog(
                               prev,
                               "Configuración",
-                              "Fondo visual actualizado"
+                              "Fondo de pantalla actualizado desde galería"
                             ),
                           }));
+                          setConfigMsg("Fondo de pantalla actualizado.");
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  {/* Datos bancarios modificables de la tienda + WhatsApp + PIN + % comisión */}
+                  <div className="border-t border-white/10 pt-3 space-y-2.5">
+                    <p className="font-bold text-sm">
+                      Datos Bancarios de la Tienda (Modificables)
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Banco de la tienda"
+                        value={storeBankForm.bankName}
+                        onChange={(e) =>
+                          setStoreBankForm({
+                            ...storeBankForm,
+                            bankName: e.target.value,
+                          })
                         }
+                        className="px-3 py-2 rounded-xl bg-black/50 border border-white/15"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Teléfono o cuenta de pago"
+                        value={storeBankForm.accountOrPhone}
+                        onChange={(e) =>
+                          setStoreBankForm({
+                            ...storeBankForm,
+                            accountOrPhone: e.target.value,
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-black/50 border border-white/15"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Cédula o RIF"
+                        value={storeBankForm.idNumber}
+                        onChange={(e) =>
+                          setStoreBankForm({
+                            ...storeBankForm,
+                            idNumber: e.target.value,
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-black/50 border border-white/15"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Titular"
+                        value={storeBankForm.holderName}
+                        onChange={(e) =>
+                          setStoreBankForm({
+                            ...storeBankForm,
+                            holderName: e.target.value,
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-black/50 border border-white/15"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="border-t border-white/10 pt-3 space-y-2.5">
+                    <p className="font-bold text-sm">
+                      WhatsApp del Barbero, PIN y Comisión (%)
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div>
+                        <label className="text-zinc-400 block mb-1">
+                          WhatsApp barbero (ej. 58412...)
+                        </label>
+                        <input
+                          type="text"
+                          value={whatsappInput}
+                          onChange={(e) => setWhatsappInput(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-zinc-400 block mb-1">
+                          % Comisión diaria
+                        </label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={ratePercentInput}
+                          onChange={(e) => setRatePercentInput(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-zinc-400 block mb-1">
+                          Nuevo PIN (4 dígitos)
+                        </label>
+                        <input
+                          type="password"
+                          maxLength={4}
+                          placeholder="••••"
+                          value={newPinInput}
+                          onChange={(e) => setNewPinInput(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pct = parseFloat(ratePercentInput);
+                        const validPin =
+                          newPinInput.trim().length === 4
+                            ? newPinInput.trim()
+                            : state.adminPin;
+                        setState((prev) => ({
+                          ...prev,
+                          storeBank: storeBankForm,
+                          barberWhatsapp:
+                            whatsappInput.trim() || prev.barberWhatsapp,
+                          commissionRatePercent:
+                            !isNaN(pct) && pct >= 0
+                              ? pct
+                              : prev.commissionRatePercent,
+                          adminPin: validPin,
+                          activityHistory: appendLog(
+                            prev,
+                            "Configuración",
+                            "Datos bancarios de tienda, WhatsApp y ajustes guardados"
+                          ),
+                        }));
+                        setNewPinInput("");
+                        setConfigMsg("Configuración guardada correctamente.");
                       }}
                       className="px-4 py-2 rounded-xl font-bold bg-amber-300 text-zinc-950"
                     >
-                      Guardar Fondo
+                      Guardar Configuración
                     </button>
+                    {configMsg && (
+                      <p className="text-emerald-300 font-medium">{configMsg}</p>
+                    )}
                   </div>
                 </div>
               )}
@@ -1474,7 +2334,7 @@ export default function App() {
                       {activeSession ? `Sesión: ${sessionClock}` : "Sin sesión"}
                     </span>
                   </div>
-                  <h2 className="text-2xl font-extrabold tracking-tight">
+                  <h2 className="text-2xl font-serif font-bold tracking-tight">
                     Barber Studio Rodriguez
                   </h2>
                   <div className="grid grid-cols-3 gap-2 pt-1 text-center">
@@ -1488,11 +2348,14 @@ export default function App() {
                       </p>
                     </button>
                     <button
-                      onClick={() => setNavTab("citas")}
+                      onClick={() => {
+                        setBookingStep(1);
+                        setNavTab("citas");
+                      }}
                       className="p-3 rounded-2xl bg-black/40 border border-white/10"
                     >
                       <p className="text-xs font-bold text-amber-300">Agendar</p>
-                      <p className="text-[11px] text-zinc-400">Cada 30 min</p>
+                      <p className="text-[11px] text-zinc-400">Paso a paso</p>
                     </button>
                     <button
                       onClick={() => setNavTab("productos")}
@@ -1526,6 +2389,7 @@ export default function App() {
                               serviceId: cut.serviceId || prev.serviceId,
                               selectedModelCut: cut.modelStyle,
                             }));
+                            setBookingStep(1);
                             setNavTab("citas");
                           }}
                           className="min-w-[215px] cursor-pointer rounded-2xl overflow-hidden border border-white/15 bg-black/40 hover:border-amber-300/60 shrink-0"
@@ -1595,7 +2459,7 @@ export default function App() {
                   >
                     <input
                       type="text"
-                      placeholder="Tu nombre"
+                      placeholder="Tu nombre y apellido"
                       value={newReview.author}
                       onChange={(e) =>
                         setNewReview({ ...newReview, author: e.target.value })
@@ -1630,6 +2494,7 @@ export default function App() {
                     key={s.id}
                     onClick={() => {
                       setBooking((prev) => ({ ...prev, serviceId: s.id }));
+                      setBookingStep(2);
                       setNavTab("citas");
                     }}
                     className="cursor-pointer p-4 rounded-2xl border border-white/10 bg-black/40 hover:border-amber-300/50"
@@ -1647,127 +2512,319 @@ export default function App() {
             )}
 
             {navTab === "citas" && (
-              <section className={`${glassCard} p-5 space-y-4`}>
+              <section className={`${glassCard} p-5 space-y-4 text-xs`}>
                 <div className="flex items-center justify-between">
-                  <h2 className="text-base font-bold">Calendario (30 min)</h2>
-                  <div className="flex items-center gap-1.5 text-xs">
+                  <h2 className="text-base font-bold">
+                    Agendar Cita — Paso {bookingStep} de 3
+                  </h2>
+                  <span className="px-2.5 py-1 rounded-full bg-amber-300/15 text-amber-300 font-semibold">
+                    {bookingStep === 1 && "1. Servicio y Fecha"}
+                    {bookingStep === 2 && "2. Horario (30m)"}
+                    {bookingStep === 3 && "3. Autopago y WhatsApp"}
+                  </span>
+                </div>
+
+                {bookingStep === 1 && (
+                  <div className="space-y-4">
+                    <div className="space-y-2">
+                      <p className="font-semibold text-zinc-300">
+                        Elige el servicio que deseas:
+                      </p>
+                      {state.services.map((s) => {
+                        const active = booking.serviceId === s.id;
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() =>
+                              setBooking({ ...booking, serviceId: s.id })
+                            }
+                            className={`w-full text-left p-3.5 rounded-2xl border flex items-center justify-between ${
+                              active
+                                ? "bg-amber-300/15 border-amber-300"
+                                : "bg-black/40 border-white/10"
+                            }`}
+                          >
+                            <div>
+                              <p className="font-bold text-sm text-white">
+                                {s.name}
+                              </p>
+                              <p className="text-zinc-400">{s.desc}</p>
+                            </div>
+                            <span className="font-extrabold text-amber-300">
+                              ${s.priceUSD}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <p className="font-semibold text-zinc-300">
+                          Elige el día:
+                        </p>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (calMonth === 0) {
+                                setCalMonth(11);
+                                setCalYear((y) => y - 1);
+                              } else {
+                                setCalMonth((m) => m - 1);
+                              }
+                            }}
+                            className="px-2 py-1 rounded-lg bg-white/10"
+                          >
+                            ‹
+                          </button>
+                          <span className="font-semibold">
+                            {monthNames[calMonth]} {calYear}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (calMonth === 11) {
+                                setCalMonth(0);
+                                setCalYear((y) => y + 1);
+                              } else {
+                                setCalMonth((m) => m + 1);
+                              }
+                            }}
+                            className="px-2 py-1 rounded-lg bg-white/10"
+                          >
+                            ›
+                          </button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-7 gap-1.5 text-center">
+                        {Array.from(
+                          { length: daysInSelectedMonth },
+                          (_, i) => i + 1
+                        ).map((day) => (
+                          <button
+                            key={day}
+                            type="button"
+                            onClick={() => setSelectedDay(day)}
+                            className={`py-2 rounded-xl font-semibold ${
+                              day === selectedDay
+                                ? "bg-amber-300 text-zinc-950"
+                                : "bg-black/40 border border-white/10"
+                            }`}
+                          >
+                            {day}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
                     <button
-                      onClick={() => {
-                        if (calMonth === 0) {
-                          setCalMonth(11);
-                          setCalYear((y) => y - 1);
-                        } else {
-                          setCalMonth((m) => m - 1);
-                        }
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-white/10"
+                      type="button"
+                      onClick={() => setBookingStep(2)}
+                      className="w-full py-3 rounded-2xl font-extrabold bg-amber-300 text-zinc-950"
                     >
-                      ‹
-                    </button>
-                    <span className="font-semibold">
-                      {monthNames[calMonth]} {calYear}
-                    </span>
-                    <button
-                      onClick={() => {
-                        if (calMonth === 11) {
-                          setCalMonth(0);
-                          setCalYear((y) => y + 1);
-                        } else {
-                          setCalMonth((m) => m + 1);
-                        }
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-white/10"
-                    >
-                      ›
+                      Siguiente: elegir horario →
                     </button>
                   </div>
-                </div>
+                )}
 
-                <div className="grid grid-cols-7 gap-1.5 text-center text-xs">
-                  {Array.from({ length: daysInSelectedMonth }, (_, i) => i + 1).map(
-                    (day) => (
-                      <button
-                        key={day}
-                        type="button"
-                        onClick={() => setSelectedDay(day)}
-                        className={`py-2 rounded-xl font-semibold ${
-                          day === selectedDay
-                            ? "bg-amber-300 text-zinc-950"
-                            : "bg-black/40 border border-white/10"
-                        }`}
-                      >
-                        {day}
-                      </button>
-                    )
-                  )}
-                </div>
-
-                <form onSubmit={handleConfirmBooking} className="space-y-3 text-xs">
-                  <select
-                    value={booking.serviceId}
-                    onChange={(e) =>
-                      setBooking({ ...booking, serviceId: e.target.value })
-                    }
-                    className="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/15"
-                  >
-                    {state.services.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} — ${s.priceUSD} (Bs. {toBs(s.priceUSD)})
-                      </option>
-                    ))}
-                  </select>
-
-                  {booking.selectedModelCut && (
-                    <div className="p-2.5 rounded-xl bg-amber-300/15 border border-amber-300/30 flex justify-between">
+                {bookingStep === 2 && (
+                  <div className="space-y-4">
+                    <div className="p-3 rounded-2xl bg-black/40 border border-white/10 flex items-center justify-between">
                       <span>
-                        Modelo elegido: <b>{booking.selectedModelCut}</b>
+                        <b>{selectedServiceObj?.name}</b> • {selectedDateStr}
                       </span>
                       <button
                         type="button"
-                        onClick={() =>
-                          setBooking({ ...booking, selectedModelCut: "" })
-                        }
+                        onClick={() => setBookingStep(1)}
                         className="text-amber-300 underline"
                       >
-                        Quitar
+                        Cambiar
                       </button>
                     </div>
-                  )}
 
-                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                    {daySlots.map((slot) => {
-                      const busy = takenSlots.has(slot);
-                      const chosen = booking.time === slot;
-                      return (
-                        <button
-                          key={slot}
-                          type="button"
-                          disabled={busy}
-                          onClick={() => setBooking({ ...booking, time: slot })}
-                          className={`py-2 rounded-xl font-semibold border ${
-                            busy
-                              ? "bg-white/5 text-zinc-600 border-white/5 line-through"
-                              : chosen
-                              ? "bg-white text-zinc-950 border-white"
-                              : "bg-black/40 border-white/15"
-                          }`}
-                        >
-                          {slot}
-                        </button>
-                      );
-                    })}
+                    <p className="font-semibold text-zinc-300">
+                      Selecciona el horario disponible (cada 30 min):
+                    </p>
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                      {daySlots.map((slot) => {
+                        const busy = takenSlots.has(slot);
+                        const chosen = booking.time === slot;
+                        return (
+                          <button
+                            key={slot}
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              setBooking({ ...booking, time: slot })
+                            }
+                            className={`py-2.5 rounded-xl font-semibold border ${
+                              busy
+                                ? "bg-white/5 text-zinc-600 border-white/5 line-through"
+                                : chosen
+                                ? "bg-white text-zinc-950 border-white"
+                                : "bg-black/40 border-white/15"
+                            }`}
+                          >
+                            {slot}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setBookingStep(1)}
+                        className="px-4 py-3 rounded-2xl font-semibold bg-white/10"
+                      >
+                        ← Atrás
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBookingStep(3)}
+                        className="flex-1 py-3 rounded-2xl font-extrabold bg-amber-300 text-zinc-950"
+                      >
+                        Continuar al Autopago ({booking.time}) →
+                      </button>
+                    </div>
                   </div>
+                )}
 
-                  <button
-                    type="submit"
-                    className="w-full py-3 rounded-2xl font-extrabold bg-amber-300 text-zinc-950"
+                {bookingStep === 3 && (
+                  <form
+                    onSubmit={handleConfirmBookingWithAutopay}
+                    className="space-y-3"
                   >
-                    Confirmar Cita ({selectedDateStr} • {booking.time})
-                  </button>
-                  {bookingMsg && (
-                    <p className="text-emerald-300">{bookingMsg}</p>
-                  )}
-                </form>
+                    <div className="p-3.5 rounded-2xl bg-black/45 border border-amber-300/30 space-y-1">
+                      <p className="font-bold text-white">
+                        Total a pagar: ${selectedServiceObj?.priceUSD} (Bs.{" "}
+                        {toBs(selectedServiceObj?.priceUSD)})
+                      </p>
+                      <p className="text-zinc-300">
+                        {state.storeBank.bankName} •{" "}
+                        <b>{state.storeBank.accountOrPhone}</b> •{" "}
+                        {state.storeBank.idNumber}
+                      </p>
+                      <p className="text-zinc-400">
+                        Métodos: {state.storeBank.paymentMethods} (Cashea /
+                        Krece / Pago Móvil)
+                      </p>
+                    </div>
+
+                    <select
+                      value={booking.paymentChannel}
+                      onChange={(e) =>
+                        setBooking({
+                          ...booking,
+                          paymentChannel: e.target.value,
+                        })
+                      }
+                      className="w-full px-3 py-2.5 rounded-xl bg-black/50 border border-white/15"
+                    >
+                      <option value="Pago Móvil / Autopago">
+                        Pago Móvil / Autopago
+                      </option>
+                      <option value="Cashea">Cashea</option>
+                      <option value="Krece">Krece</option>
+                      <option value="Transferencia">Transferencia</option>
+                    </select>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Número de referencia"
+                        value={booking.reference}
+                        onChange={(e) =>
+                          setBooking({ ...booking, reference: e.target.value })
+                        }
+                        className="px-3 py-2.5 rounded-xl bg-black/50 border border-white/15"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Cédula del pagador"
+                        value={booking.cedula}
+                        onChange={(e) =>
+                          setBooking({ ...booking, cedula: e.target.value })
+                        }
+                        className="px-3 py-2.5 rounded-xl bg-black/50 border border-white/15"
+                      />
+                    </div>
+
+                    <label className="w-full p-3 rounded-xl bg-black/50 border border-white/15 cursor-pointer flex items-center justify-between text-zinc-300">
+                      <span>
+                        {booking.receiptName
+                          ? `Captura lista: ${booking.receiptName}`
+                          : "Adjuntar captura de pantalla del pago"}
+                      </span>
+                      <span className="text-amber-300 font-semibold">
+                        Subir foto
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const dataUrl = await readImageFileAsDataUrl(
+                            file,
+                            900,
+                            0.72
+                          );
+                          setBooking((prev) => ({
+                            ...prev,
+                            receiptImg: dataUrl,
+                            receiptName: file.name,
+                          }));
+                        }}
+                      />
+                    </label>
+
+                    <textarea
+                      rows={2}
+                      placeholder="Nota opcional para el administrador (no obligatoria)..."
+                      value={booking.note}
+                      onChange={(e) =>
+                        setBooking({ ...booking, note: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-xl bg-black/50 border border-white/15"
+                    />
+
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setBookingStep(2)}
+                        className="px-4 py-3 rounded-2xl font-semibold bg-white/10"
+                      >
+                        ← Atrás
+                      </button>
+                      <button
+                        type="submit"
+                        className="flex-1 py-3 rounded-2xl font-extrabold bg-amber-300 text-zinc-950"
+                      >
+                        Registrar Autopago y Preparar WhatsApp
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {bookingMsg && (
+                  <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 space-y-2">
+                    <p className="text-emerald-200 font-medium">{bookingMsg}</p>
+                    {lastWhatsappUrl && (
+                      <a
+                        href={lastWhatsappUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-block px-4 py-2 rounded-xl font-bold bg-emerald-400 text-zinc-950"
+                      >
+                        Enviar aviso por WhatsApp al barbero
+                      </a>
+                    )}
+                  </div>
+                )}
               </section>
             )}
 
@@ -1869,7 +2926,7 @@ export default function App() {
                   <form onSubmit={handleVerifyLogin} className="space-y-3 text-xs">
                     <input
                       type="text"
-                      placeholder="Nombre"
+                      placeholder="Nombre y apellido"
                       value={authForm.name}
                       onChange={(e) =>
                         setAuthForm({ ...authForm, name: e.target.value })
@@ -1942,7 +2999,10 @@ export default function App() {
             </button>
 
             <button
-              onClick={() => setNavTab("citas")}
+              onClick={() => {
+                setBookingStep(1);
+                setNavTab("citas");
+              }}
               className={`py-2 rounded-2xl flex flex-col items-center gap-0.5 text-[10px] font-semibold ${
                 navTab === "citas" ? "text-amber-300" : "text-zinc-400"
               }`}
