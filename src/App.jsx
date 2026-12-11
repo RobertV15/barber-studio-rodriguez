@@ -6,7 +6,6 @@ const SESSION_DURATION_MS = 15 * 60 * 1000;
 const CUT_TTL_MS = 24 * 60 * 60 * 1000;
 const TARGET_RIGHT_TURNS_DEG = 3 * 360;
 
-// Configura estas variables en Vercel o reemplaza los strings si pruebas directo
 const SUPABASE_URL =
   (typeof import.meta !== "undefined" && import.meta.env?.VITE_SUPABASE_URL) ||
   "";
@@ -20,21 +19,28 @@ const cloudEnabled = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
 async function sbRequest(path, { method = "GET", body } = {}) {
   if (!cloudEnabled) return null;
-  const base = SUPABASE_URL.replace(/\/+$/, "");
+  const base = SUPABASE_URL.trim().replace(/\/+$/, "");
+  const apiKey = SUPABASE_ANON_KEY.trim();
+
+  const headers = {
+    apikey: apiKey,
+    "Content-Type": "application/json",
+    Prefer: "resolution=merge-duplicates,return=representation",
+  };
+  if (apiKey.startsWith("eyJ")) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
   const res = await fetch(`${base}/rest/v1/${path}`, {
     method,
-    headers: {
-      apikey: SUPABASE_ANON_KEY,
-      Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-      "Content-Type": "application/json",
-      Prefer: "resolution=merge-duplicates,return=representation",
-    },
+    headers,
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) {
-    throw new Error(`Supabase HTTP ${res.status}`);
-  }
+
   const text = await res.text();
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
+  }
   return text ? JSON.parse(text) : null;
 }
 
@@ -303,26 +309,26 @@ const TOUR_STEPS = [
   {
     id: "tour_servicios",
     icon: "✂️",
-    title: "Servicios y precios editables",
-    desc: "Aquí ves cada servicio y promoción. Toca su precio para modificarlo en el momento y toca 'Reservar' para ir a tu turno.",
+    title: "Servicios y precios",
+    desc: "Revisa cada servicio y promoción. Toca cualquiera para pasar directo a reservar tu turno.",
   },
   {
-    id: "tour_galeria",
-    icon: "📷",
-    title: "Fotos desde tu galería",
-    desc: "Cada tarjeta vertical tiene el nombre arriba y abajo su foto. Toca el botón de galería para cargar una imagen desde tu teléfono o agregar nuevos servicios (+1, +2...).",
+    id: "tour_estilos",
+    icon: "💈",
+    title: "Estilos y promociones",
+    desc: "Desliza horizontalmente para ver cortes, modelos y promociones vigentes.",
   },
   {
-    id: "tour_publicidad",
-    icon: "🎄",
-    title: "Publicidades y cortes del día",
-    desc: "Desliza horizontalmente para ver promociones, cortes vigentes por 24 horas y reseñas sin alargar demasiado la pantalla hacia abajo.",
+    id: "tour_citas",
+    icon: "📅",
+    title: "Reserva tu cita en 3 pasos",
+    desc: "Elige servicio y fecha, selecciona tu bloque de 30 minutos y envía tu autopago con referencia y cédula.",
   },
   {
-    id: "tour_ajustes",
-    icon: "⚙️",
-    title: "Configuración y acceso rápido",
-    desc: "Desde aquí puedes cambiar la paleta Liquid Glass, subir logo o fondo, y usar la barra inferior para pasar a Citas, Productos o Perfil.",
+    id: "tour_barra",
+    icon: "🧭",
+    title: "Navegación rápida",
+    desc: "Usa la barra inferior para ir a Servicios, Citas, Productos o tu Perfil en cualquier momento.",
   },
 ];
 
@@ -334,6 +340,8 @@ const getDayKey = (ts = Date.now()) => {
 };
 
 const normalizePhoneDigits = (phone = "") => String(phone).replace(/\D/g, "");
+const isValidEmail = (email = "") =>
+  /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email).trim());
 
 const defaultState = {
   bcvRate: 50,
@@ -571,8 +579,8 @@ export default function App() {
         body: [mapClientToDb(clientObj)],
       });
       setCloudStatus("Sincronizado con nube");
-    } catch {
-      setCloudStatus("Respaldo local activo");
+    } catch (err) {
+      setCloudStatus(`Local (${err.message})`);
     }
   }, []);
 
@@ -584,8 +592,8 @@ export default function App() {
         body: [mapApptToDb(apptObj)],
       });
       setCloudStatus("Sincronizado con nube");
-    } catch {
-      setCloudStatus("Respaldo local activo");
+    } catch (err) {
+      setCloudStatus(`Local (${err.message})`);
     }
   }, []);
 
@@ -597,8 +605,8 @@ export default function App() {
         body: [mapFiadoToDb(fiadoObj)],
       });
       setCloudStatus("Sincronizado con nube");
-    } catch {
-      setCloudStatus("Respaldo local activo");
+    } catch (err) {
+      setCloudStatus(`Local (${err.message})`);
     }
   }, []);
 
@@ -606,9 +614,9 @@ export default function App() {
     if (!cloudEnabled) return;
     try {
       const [dbClients, dbAppts, dbFiados] = await Promise.all([
-        sbRequest("barber_clients?select=*&order=name.asc"),
-        sbRequest("barber_appointments?select=*&order=created_at.desc"),
-        sbRequest("barber_fiados?select=*&order=created_at.desc"),
+        sbRequest("barber_clients?select=*"),
+        sbRequest("barber_appointments?select=*"),
+        sbRequest("barber_fiados?select=*"),
       ]);
       setState((prev) => ({
         ...prev,
@@ -623,8 +631,8 @@ export default function App() {
           : prev.fiados,
       }));
       setCloudStatus("Nube actualizada");
-    } catch {
-      setCloudStatus("Respaldo local activo");
+    } catch (err) {
+      setCloudStatus(`Local (${err.message})`);
     }
   }, []);
 
@@ -634,34 +642,10 @@ export default function App() {
 
   const [now, setNow] = useState(Date.now());
   const [mode, setMode] = useState("cliente");
-
-  // Flujo progresivo paso a paso:
-  // "entrada" -> Primera página exclusiva (captación y bienvenida)
-  // "servicios_promo" -> Segunda página: Servicios, publicidades, íconos, configuraciones y mini tutorial guiado
-  // "citas", "productos", "perfil" -> Resto de vistas existentes
   const [navTab, setNavTab] = useState("entrada");
 
-  // Mini tutorial paso a paso (uno por uno, con Siguiente y Omitir)
   const [tutorialIndex, setTutorialIndex] = useState(0);
   const [tutorialSkipped, setTutorialSkipped] = useState(false);
-
-  // Panel rápido de configuración de íconos/apariencia dentro de la página de servicios y publicidades
-  const [showQuickConfig, setShowQuickConfig] = useState(false);
-
-  // Agregar nuevo servicio (+1, +2...) desde la vista de servicios
-  const [extraServiceForm, setExtraServiceForm] = useState({
-    name: "",
-    priceUSD: "",
-    desc: "",
-    img: "",
-  });
-  const [showAddServiceBox, setShowAddServiceBox] = useState(false);
-
-  // Estados para edición rápida de precios en servicios y cortes destacados
-  const [editingPriceId, setEditingPriceId] = useState(null);
-  const [tempPriceValue, setTempPriceValue] = useState("");
-  const [editingFeaturedId, setEditingFeaturedId] = useState(null);
-  const [tempFeaturedName, setTempFeaturedName] = useState("");
 
   const [bursts, setBursts] = useState([]);
   const [dragState, setDragState] = useState(null);
@@ -826,7 +810,7 @@ export default function App() {
           setCodeInput("");
           setGeneratedCode("");
           setAuthNotice(
-            "Tu sesión de 15 minutos expiró. Ingresa de nuevo con tu nombre, apellido y celular."
+            "Tu sesión de 15 minutos expiró. Ingresa de nuevo con tu nombre, apellido, celular y correo."
           );
           nextState = {
             ...nextState,
@@ -1083,7 +1067,9 @@ export default function App() {
   const toBs = (usd) =>
     (Number(usd || 0) * Number(state.bcvRate || 1)).toFixed(2);
 
+  // Funciones exclusivas del panel de Administrador
   const handleUpdateServicePrice = (serviceId, nextPriceRaw) => {
+    if (!(mode === "admin" && adminUnlocked)) return;
     const parsed = parseFloat(nextPriceRaw);
     if (isNaN(parsed) || parsed < 0) return;
     setState((prev) => {
@@ -1101,11 +1087,10 @@ export default function App() {
         ),
       };
     });
-    setEditingPriceId(null);
   };
 
   const handleUpdateServicePhoto = async (serviceId, file) => {
-    if (!file) return;
+    if (!(mode === "admin" && adminUnlocked) || !file) return;
     const dataUrl = await readImageFileAsDataUrl(file, 900, 0.8);
     setState((prev) => {
       const updated = prev.services.map((s) =>
@@ -1124,39 +1109,8 @@ export default function App() {
     });
   };
 
-  const handleAddExtraService = (e) => {
-    e.preventDefault();
-    const cleanName = extraServiceForm.name.trim();
-    const priceVal = parseFloat(extraServiceForm.priceUSD);
-    if (!cleanName || isNaN(priceVal) || priceVal < 0) return;
-
-    const newSrv = {
-      id: "srv_extra_" + Date.now(),
-      name: cleanName,
-      priceUSD: priceVal,
-      durationMin: 30,
-      desc:
-        extraServiceForm.desc.trim() ||
-        "Servicio adicional agregado por la barbería.",
-      img: extraServiceForm.img || "",
-    };
-
-    setState((prev) => ({
-      ...prev,
-      services: [...prev.services, newSrv],
-      activityHistory: appendLog(
-        prev,
-        "Servicios",
-        `Nuevo servicio agregado (+1): ${newSrv.name} ($${newSrv.priceUSD})`
-      ),
-    }));
-
-    setExtraServiceForm({ name: "", priceUSD: "", desc: "", img: "" });
-    setShowAddServiceBox(false);
-  };
-
   const handleUpdateFeaturedCutPhoto = async (cutId, file) => {
-    if (!file) return;
+    if (!(mode === "admin" && adminUnlocked) || !file) return;
     const dataUrl = await readImageFileAsDataUrl(file, 900, 0.82);
     setState((prev) => ({
       ...prev,
@@ -1172,6 +1126,7 @@ export default function App() {
   };
 
   const handleUpdateFeaturedCutName = (cutId, nextName) => {
+    if (!(mode === "admin" && adminUnlocked)) return;
     const clean = String(nextName || "").trim();
     if (!clean) return;
     setState((prev) => ({
@@ -1180,7 +1135,6 @@ export default function App() {
         fc.id === cutId ? { ...fc, name: clean } : fc
       ),
     }));
-    setEditingFeaturedId(null);
   };
 
   const upsertClientRecord = (list, { name, phone, email }) => {
@@ -1226,11 +1180,12 @@ export default function App() {
     e.preventDefault();
     const cleanName = authForm.name.trim();
     const cleanPhone = authForm.phone.trim();
+    const cleanEmail = authForm.email.trim();
     const phoneDigits = normalizePhoneDigits(cleanPhone);
 
-    if (!cleanName || phoneDigits.length < 7) {
+    if (!cleanName || phoneDigits.length < 7 || !isValidEmail(cleanEmail)) {
       setAuthNotice(
-        "Ingresa tu nombre y apellido y un número de celular válido."
+        "Completa tu nombre y apellido, número de celular y un correo electrónico válido para enviar la verificación."
       );
       return;
     }
@@ -1239,7 +1194,7 @@ export default function App() {
     setGeneratedCode(code);
     setCodeInput(code);
     setAuthNotice(
-      `Código ${code} listo para ${cleanName} (${cleanPhone}). Toca "Registrar y Entrar".`
+      `Código de verificación ${code} generado para ${cleanEmail}. Toca "Registrar y Entrar".`
     );
   };
 
@@ -1247,11 +1202,12 @@ export default function App() {
     e.preventDefault();
     const cleanName = authForm.name.trim();
     const cleanPhone = authForm.phone.trim();
+    const cleanEmail = authForm.email.trim();
     const phoneDigits = normalizePhoneDigits(cleanPhone);
 
-    if (!cleanName || phoneDigits.length < 7) {
+    if (!cleanName || phoneDigits.length < 7 || !isValidEmail(cleanEmail)) {
       setAuthNotice(
-        "Completa tu nombre y apellido y tu número de celular para continuar al siguiente paso."
+        "El correo electrónico es obligatorio. Ingresa tu nombre y apellido, celular y un correo válido para continuar."
       );
       return;
     }
@@ -1259,27 +1215,30 @@ export default function App() {
     const session = {
       name: cleanName,
       phone: cleanPhone,
-      email: authForm.email.trim(),
+      email: cleanEmail,
       expiresAt: Date.now() + SESSION_DURATION_MS,
     };
 
-    setState((prev) => {
-      const nextClients = upsertClientRecord(prev.clients || [], session);
-      const savedClient = nextClients.find(
-        (c) => c.name.toLowerCase() === cleanName.toLowerCase()
-      );
-      if (savedClient) syncClientToCloud(savedClient);
-      return {
-        ...prev,
-        clients: nextClients,
-        clientSession: session,
-        activityHistory: appendLog(
-          prev,
-          "Clientes",
-          `Cliente guardado (${session.name} • ${session.phone}) — Sesión 15m`
-        ),
-      };
-    });
+    const nextClients = upsertClientRecord(state.clients || [], session);
+    const savedClient = nextClients.find(
+      (c) => c.name.toLowerCase() === cleanName.toLowerCase()
+    );
+
+    setState((prev) => ({
+      ...prev,
+      clients: nextClients,
+      clientSession: session,
+      activityHistory: appendLog(
+        prev,
+        "Clientes",
+        `Cliente guardado (${session.name} • ${session.email}) — Sesión 15m`
+      ),
+    }));
+
+    if (savedClient) {
+      syncClientToCloud(savedClient);
+    }
+
     setAuthNotice("");
     setTutorialSkipped(false);
     setTutorialIndex(0);
@@ -1331,9 +1290,9 @@ export default function App() {
 
   const handleConfirmBookingWithAutopay = (e) => {
     e.preventDefault();
-    if (!activeSession) {
+    if (!activeSession || !isValidEmail(activeSession.email)) {
       setBookingMsg(
-        "Regístrate o inicia sesión en Perfil con tu nombre, apellido y celular para continuar."
+        "Regístrate o inicia sesión en Perfil con tu nombre, apellido, celular y correo electrónico para continuar."
       );
       setNavTab("perfil");
       return;
@@ -1367,6 +1326,15 @@ export default function App() {
       status: "por_confirmar",
     };
 
+    const nextClients = upsertClientRecord(state.clients || [], {
+      name: activeSession.name,
+      phone: activeSession.phone || "",
+      email: activeSession.email || "",
+    });
+    const savedClient = nextClients.find(
+      (c) => c.name.toLowerCase() === activeSession.name.toLowerCase()
+    );
+
     const cleanPhone = String(state.barberWhatsapp || "584120000000").replace(
       /\D/g,
       ""
@@ -1375,6 +1343,7 @@ export default function App() {
       "Hola barbero, el pago de la cita ya está listo.",
       `Cliente: ${activeSession.name}`,
       activeSession.phone ? `Celular: ${activeSession.phone}` : "",
+      activeSession.email ? `Correo: ${activeSession.email}` : "",
       `Servicio: ${srv.name} ($${srv.priceUSD} / Bs. ${toBs(srv.priceUSD)})`,
       booking.selectedModelCut ? `Modelo elegido: ${booking.selectedModelCut}` : "",
       `Fecha y hora: ${selectedDateStr} a las ${booking.time}`,
@@ -1394,28 +1363,19 @@ export default function App() {
 
     const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(waText)}`;
 
-    setState((prev) => {
-      const nextClients = upsertClientRecord(prev.clients || [], {
-        name: activeSession.name,
-        phone: activeSession.phone || "",
-        email: activeSession.email || "",
-      });
-      const savedClient = nextClients.find(
-        (c) => c.name.toLowerCase() === activeSession.name.toLowerCase()
-      );
-      if (savedClient) syncClientToCloud(savedClient);
-      syncApptToCloud(newAppt);
-      return {
-        ...prev,
-        clients: nextClients,
-        appointments: [newAppt, ...prev.appointments],
-        activityHistory: appendLog(
-          prev,
-          "Autopago",
-          `Autopago enviado por ${activeSession.name} • Ref ${booking.reference.trim()} • ${selectedDateStr} ${booking.time}`
-        ),
-      };
-    });
+    setState((prev) => ({
+      ...prev,
+      clients: nextClients,
+      appointments: [newAppt, ...prev.appointments],
+      activityHistory: appendLog(
+        prev,
+        "Autopago",
+        `Autopago enviado por ${activeSession.name} • Ref ${booking.reference.trim()} • ${selectedDateStr} ${booking.time}`
+      ),
+    }));
+
+    if (savedClient) syncClientToCloud(savedClient);
+    syncApptToCloud(newAppt);
 
     setLastWhatsappUrl(waUrl);
     setBookingMsg(
@@ -1460,112 +1420,98 @@ export default function App() {
       return;
     }
 
-    setState((prev) => {
-      const target = prev.appointments.find((a) => a.id === id);
-      if (!target) return prev;
+    const target = state.appointments.find((a) => a.id === id);
+    if (!target) return;
 
-      const updatedAppt = { ...target, status: nextStatus };
-      const updatedAppointments = prev.appointments.map((a) =>
-        a.id === id ? updatedAppt : a
-      );
+    const updatedAppt = { ...target, status: nextStatus };
+    const updatedAppointments = state.appointments.map((a) =>
+      a.id === id ? updatedAppt : a
+    );
 
-      let updatedClients = upsertClientRecord([...(prev.clients || [])], {
-        name: target.clientName,
-        phone: target.phone || "",
-        email: target.email || "",
-      });
-      let updatedFiados = [...prev.fiados];
-      let touchedClient = null;
-      let createdFiado = null;
-
-      const ensureClient = (name, phone, email) => {
-        updatedClients = upsertClientRecord(updatedClients, {
-          name,
-          phone,
-          email,
-        });
-        return updatedClients.findIndex(
-          (c) =>
-            (email && c.email && c.email.toLowerCase() === email.toLowerCase()) ||
-            c.name.toLowerCase() === name.toLowerCase()
-        );
-      };
-
-      if (nextStatus === "completada" && target.status !== "completada") {
-        const idx = ensureClient(
-          target.clientName,
-          target.phone,
-          target.email
-        );
-        const c = updatedClients[idx];
-        updatedClients[idx] = {
-          ...c,
-          totalSpentUSD:
-            Number(c.totalSpentUSD || 0) + Number(target.priceUSD || 0),
-          visits: [
-            {
-              date: target.date,
-              service: target.serviceName,
-              amountUSD: target.priceUSD,
-              type: `Confirmado (${target.time})`,
-            },
-            ...(c.visits || []),
-          ],
-        };
-        touchedClient = updatedClients[idx];
-      } else {
-        const idx = ensureClient(
-          target.clientName,
-          target.phone,
-          target.email
-        );
-        touchedClient = updatedClients[idx];
-      }
-
-      if (nextStatus === "fiado" && target.status !== "fiado") {
-        ensureClient(target.clientName, target.phone, target.email);
-        const amt = Number(target.priceUSD || 0);
-        createdFiado = {
-          id: "f_" + Date.now(),
-          clientName: target.clientName,
-          totalUSD: amt,
-          remainingUSD: amt,
-          note: `Cita fiada: ${target.serviceName} (${target.date})`,
-          date: selectedDateStr,
-          status: "pendiente",
-          movements: [
-            {
-              id: "mv_" + Date.now(),
-              date: new Date().toLocaleString("es-VE"),
-              type: "Cargo inicial",
-              amountUSD: amt,
-              note: `Cita ${target.serviceName}`,
-            },
-          ],
-        };
-        updatedFiados.unshift(createdFiado);
-      }
-
-      syncApptToCloud(updatedAppt);
-      if (touchedClient) syncClientToCloud(touchedClient);
-      if (createdFiado) syncFiadoToCloud(createdFiado);
-
-      const nextBase = {
-        ...prev,
-        appointments: updatedAppointments,
-        clients: updatedClients,
-        fiados: updatedFiados,
-      };
-
-      return {
-        ...nextBase,
-        activityHistory: appendLog(
-          nextBase,
-          "Agenda",
-          `Cita de ${target.clientName} (${target.serviceName}) marcada como "${nextStatus}"`
-        ),
-      };
+    let updatedClients = upsertClientRecord([...(state.clients || [])], {
+      name: target.clientName,
+      phone: target.phone || "",
+      email: target.email || "",
     });
+    let updatedFiados = [...state.fiados];
+    let touchedClient = null;
+    let createdFiado = null;
+
+    const ensureClient = (name, phone, email) => {
+      updatedClients = upsertClientRecord(updatedClients, {
+        name,
+        phone,
+        email,
+      });
+      return updatedClients.findIndex(
+        (c) =>
+          (email && c.email && c.email.toLowerCase() === email.toLowerCase()) ||
+          c.name.toLowerCase() === name.toLowerCase()
+      );
+    };
+
+    if (nextStatus === "completada" && target.status !== "completada") {
+      const idx = ensureClient(target.clientName, target.phone, target.email);
+      const c = updatedClients[idx];
+      updatedClients[idx] = {
+        ...c,
+        totalSpentUSD:
+          Number(c.totalSpentUSD || 0) + Number(target.priceUSD || 0),
+        visits: [
+          {
+            date: target.date,
+            service: target.serviceName,
+            amountUSD: target.priceUSD,
+            type: `Confirmado (${target.time})`,
+          },
+          ...(c.visits || []),
+        ],
+      };
+      touchedClient = updatedClients[idx];
+    } else {
+      const idx = ensureClient(target.clientName, target.phone, target.email);
+      touchedClient = updatedClients[idx];
+    }
+
+    if (nextStatus === "fiado" && target.status !== "fiado") {
+      ensureClient(target.clientName, target.phone, target.email);
+      const amt = Number(target.priceUSD || 0);
+      createdFiado = {
+        id: "f_" + Date.now(),
+        clientName: target.clientName,
+        totalUSD: amt,
+        remainingUSD: amt,
+        note: `Cita fiada: ${target.serviceName} (${target.date})`,
+        date: selectedDateStr,
+        status: "pendiente",
+        movements: [
+          {
+            id: "mv_" + Date.now(),
+            date: new Date().toLocaleString("es-VE"),
+            type: "Cargo inicial",
+            amountUSD: amt,
+            note: `Cita ${target.serviceName}`,
+          },
+        ],
+      };
+      updatedFiados.unshift(createdFiado);
+    }
+
+    setState((prev) => ({
+      ...prev,
+      appointments: updatedAppointments,
+      clients: updatedClients,
+      fiados: updatedFiados,
+      activityHistory: appendLog(
+        prev,
+        "Agenda",
+        `Cita de ${target.clientName} (${target.serviceName}) marcada como "${nextStatus}"`
+      ),
+    }));
+
+    syncApptToCloud(updatedAppt);
+    if (touchedClient) syncClientToCloud(touchedClient);
+    if (createdFiado) syncFiadoToCloud(createdFiado);
   };
 
   const fiadoClientsSummary = useMemo(() => {
@@ -1604,62 +1550,61 @@ export default function App() {
     noteText,
     fullPay = false
   ) => {
-    setState((prev) => {
-      let remainingBudget = fullPay ? Infinity : Number(amountToPay || 0);
-      if (!fullPay && (isNaN(remainingBudget) || remainingBudget <= 0)) {
-        return prev;
-      }
+    let remainingBudget = fullPay ? Infinity : Number(amountToPay || 0);
+    if (!fullPay && (isNaN(remainingBudget) || remainingBudget <= 0)) {
+      return;
+    }
 
-      let appliedTotal = 0;
-      const changedFiados = [];
-      const updatedFiados = (prev.fiados || []).map((f) => {
-        if ((f.clientName || "").trim() !== clientName) return f;
-        const currentRem = f.paid
-          ? 0
-          : Number(f.remainingUSD ?? f.amountUSD ?? 0);
-        if (currentRem <= 0 || remainingBudget <= 0) return f;
+    let appliedTotal = 0;
+    const changedFiados = [];
+    const updatedFiados = (state.fiados || []).map((f) => {
+      if ((f.clientName || "").trim() !== clientName) return f;
+      const currentRem = f.paid
+        ? 0
+        : Number(f.remainingUSD ?? f.amountUSD ?? 0);
+      if (currentRem <= 0 || remainingBudget <= 0) return f;
 
-        const payNow = Math.min(currentRem, remainingBudget);
-        remainingBudget -= payNow;
-        appliedTotal += payNow;
-        const nextRem = Math.max(0, Number((currentRem - payNow).toFixed(2)));
-        const isNowPaid = nextRem <= 0.009;
+      const payNow = Math.min(currentRem, remainingBudget);
+      remainingBudget -= payNow;
+      appliedTotal += payNow;
+      const nextRem = Math.max(0, Number((currentRem - payNow).toFixed(2)));
+      const isNowPaid = nextRem <= 0.009;
 
-        const mv = {
-          id: "mv_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
-          date: new Date().toLocaleString("es-VE"),
-          type: isNowPaid ? "Pago completo" : "Abono",
-          amountUSD: payNow,
-          note:
-            noteText?.trim() ||
-            (isNowPaid ? "Saldo liquidado" : "Abono registrado"),
-        };
-
-        const nextRecord = {
-          ...f,
-          remainingUSD: nextRem,
-          paid: isNowPaid,
-          status: isNowPaid ? "pagado" : "abonado",
-          paidAt: isNowPaid ? new Date().toLocaleString("es-VE") : f.paidAt,
-          movements: [mv, ...(f.movements || [])],
-        };
-        changedFiados.push(nextRecord);
-        return nextRecord;
-      });
-
-      if (appliedTotal <= 0) return prev;
-      changedFiados.forEach((rec) => syncFiadoToCloud(rec));
-
-      const nextBase = { ...prev, fiados: updatedFiados };
-      return {
-        ...nextBase,
-        activityHistory: appendLog(
-          nextBase,
-          "Fiados",
-          `${fullPay ? "Pago completo" : "Abono"} de $${appliedTotal.toFixed(2)} registrado para ${clientName}`
-        ),
+      const mv = {
+        id: "mv_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5),
+        date: new Date().toLocaleString("es-VE"),
+        type: isNowPaid ? "Pago completo" : "Abono",
+        amountUSD: payNow,
+        note:
+          noteText?.trim() ||
+          (isNowPaid ? "Saldo liquidado" : "Abono registrado"),
       };
+
+      const nextRecord = {
+        ...f,
+        remainingUSD: nextRem,
+        paid: isNowPaid,
+        status: isNowPaid ? "pagado" : "abonado",
+        paidAt: isNowPaid ? new Date().toLocaleString("es-VE") : f.paidAt,
+        movements: [mv, ...(f.movements || [])],
+      };
+      changedFiados.push(nextRecord);
+      return nextRecord;
     });
+
+    if (appliedTotal <= 0) return;
+
+    setState((prev) => ({
+      ...prev,
+      fiados: updatedFiados,
+      activityHistory: appendLog(
+        prev,
+        "Fiados",
+        `${fullPay ? "Pago completo" : "Abono"} de $${appliedTotal.toFixed(2)} registrado para ${clientName}`
+      ),
+    }));
+
+    changedFiados.forEach((rec) => syncFiadoToCloud(rec));
     setAbonoAmount("");
     setAbonoNote("");
   };
@@ -1863,7 +1808,6 @@ export default function App() {
     ["historial", "HISTORIAL"],
   ];
 
-  // Estilo Liquid Glass (cristal esmerilado translúcido + reflejo superior interno)
   const panelCard = `rounded-3xl border ${palette.borderClass} bg-white/[0.06] backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_18px_40px_rgba(0,0,0,0.5)] ${palette.glowClass}`;
   const subCard = `rounded-2xl border ${palette.borderClass} bg-white/[0.05] backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]`;
   const glassPillBtn =
@@ -2400,29 +2344,29 @@ export default function App() {
                         const cleanName = newClientForm.name.trim();
                         if (!cleanName) return;
                         const key = cleanName.toLowerCase();
-                        setState((prev) => {
-                          const nextClients = upsertClientRecord(
-                            prev.clients || [],
-                            {
-                              name: cleanName,
-                              phone: newClientForm.phone.trim(),
-                              email: newClientForm.email.trim(),
-                            }
-                          );
-                          const saved = nextClients.find(
-                            (c) => c.name.toLowerCase() === key
-                          );
-                          if (saved) syncClientToCloud(saved);
-                          return {
-                            ...prev,
-                            clients: nextClients,
-                            activityHistory: appendLog(
-                              prev,
-                              "Clientes",
-                              `Cliente registrado/actualizado: ${cleanName}`
-                            ),
-                          };
-                        });
+                        const nextClients = upsertClientRecord(
+                          state.clients || [],
+                          {
+                            name: cleanName,
+                            phone: newClientForm.phone.trim(),
+                            email: newClientForm.email.trim(),
+                          }
+                        );
+                        const saved = nextClients.find(
+                          (c) => c.name.toLowerCase() === key
+                        );
+
+                        setState((prev) => ({
+                          ...prev,
+                          clients: nextClients,
+                          activityHistory: appendLog(
+                            prev,
+                            "Clientes",
+                            `Cliente registrado/actualizado: ${cleanName}`
+                          ),
+                        }));
+
+                        if (saved) syncClientToCloud(saved);
                         setSelectedClientKey(key);
                         setNewClientForm({ name: "", phone: "", email: "" });
                       }}
@@ -2454,7 +2398,7 @@ export default function App() {
                       />
                       <input
                         type="email"
-                        placeholder="Correo (opcional)"
+                        placeholder="Correo electrónico"
                         value={newClientForm.email}
                         onChange={(e) =>
                           setNewClientForm({
@@ -2638,6 +2582,11 @@ export default function App() {
                                   {a.status}
                                 </span>
                               </p>
+                              {a.email && (
+                                <p className="text-zinc-400 mt-0.5">
+                                  Correo: {a.email}
+                                </p>
+                              )}
                               {a.modelStyle && (
                                 <p className="text-emerald-300 mt-0.5">
                                   Modelo solicitado: <b>{a.modelStyle}</b>
@@ -2925,7 +2874,6 @@ export default function App() {
                               },
                             ],
                           };
-                          syncFiadoToCloud(created);
                           setState((prev) => ({
                             ...prev,
                             fiados: [created, ...prev.fiados],
@@ -2935,6 +2883,7 @@ export default function App() {
                               `Fiado creado para ${name} por $${amt.toFixed(2)}`
                             ),
                           }));
+                          syncFiadoToCloud(created);
                           setSelectedFiadoClient(name);
                           setFiadoForm({ clientName: "", amountUSD: "", note: "" });
                         }}
@@ -3887,12 +3836,12 @@ export default function App() {
           )
         ) : (
           <>
-            {/* PASO 1: PRIMERA PÁGINA EXCLUSIVA (SOLO ESTA PÁGINA AL ENTRAR) */}
+            {/* PASO 1: ENTRADA CON CORREO OBLIGATORIO PARA VERIFICACIÓN */}
             {navTab === "entrada" && (
               <section className={`${panelCard} p-6 max-w-md mx-auto space-y-5`}>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] uppercase tracking-[0.22em] text-amber-300 font-semibold">
-                    PASO 1 DE 2 • BIENVENIDA
+                    PASO 1 DE 2 • VERIFICACIÓN Y ACCESO
                   </span>
                   <span className="text-[11px] px-3 py-1 rounded-full bg-white/10 border border-white/20 text-zinc-200">
                     {activeSession ? `Sesión ${sessionClock}` : "Registro"}
@@ -3909,8 +3858,8 @@ export default function App() {
                     </h2>
                   </div>
                   <p className="text-xs text-zinc-300 leading-relaxed">
-                    Completa tus datos para comenzar. Al avanzar pasarás a la
-                    página de servicios, publicidades y guía paso a paso.
+                    Ingresa tu nombre y apellido, celular y correo electrónico
+                    para recibir tu verificación y continuar a los servicios.
                   </p>
                 </div>
 
@@ -3920,6 +3869,7 @@ export default function App() {
                 >
                   <input
                     type="text"
+                    required
                     placeholder="Nombre y apellido"
                     value={authForm.name}
                     onChange={(e) =>
@@ -3929,6 +3879,7 @@ export default function App() {
                   />
                   <input
                     type="tel"
+                    required
                     placeholder="Número de celular (ej. 04120000000)"
                     value={authForm.phone}
                     onChange={(e) =>
@@ -3938,12 +3889,13 @@ export default function App() {
                   />
                   <input
                     type="email"
-                    placeholder="Correo (opcional)"
+                    required
+                    placeholder="Correo electrónico (obligatorio para verificación)"
                     value={authForm.email}
                     onChange={(e) =>
                       setAuthForm({ ...authForm, email: e.target.value })
                     }
-                    className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-white/20 backdrop-blur-md text-white placeholder:text-zinc-400"
+                    className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-amber-300/35 backdrop-blur-md text-white placeholder:text-zinc-400"
                   />
 
                   <div className="flex flex-wrap gap-2 pt-1">
@@ -3952,14 +3904,14 @@ export default function App() {
                       onClick={handleSendCode}
                       className="px-3.5 py-2.5 rounded-2xl font-semibold bg-white/10 hover:bg-white/20 border border-white/20"
                     >
-                      Código opcional
+                      Enviar / Generar código
                     </button>
                     <input
                       type="text"
-                      placeholder="Código (opcional)"
+                      placeholder="Código de verificación"
                       value={codeInput}
                       onChange={(e) => setCodeInput(e.target.value)}
-                      className="flex-1 min-w-[120px] px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/20"
+                      className="flex-1 min-w-[140px] px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/20"
                     />
                   </div>
 
@@ -3971,35 +3923,15 @@ export default function App() {
                     type="submit"
                     className={`w-full py-3.5 rounded-2xl font-extrabold text-xs tracking-wide ${palette.primaryBtn}`}
                   >
-                    Continuar a Servicios y Publicidades →
+                    Registrar y Continuar →
                   </button>
                 </form>
-
-                <div className="pt-2 border-t border-white/15 flex items-center justify-between text-xs">
-                  <span className="text-zinc-300">
-                    {activeSession
-                      ? `Listo como ${activeSession.name}`
-                      : "¿Solo quieres ver sin registrar aún?"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTutorialSkipped(false);
-                      setTutorialIndex(0);
-                      setNavTab("servicios_promo");
-                    }}
-                    className={`${palette.accentText} font-bold underline`}
-                  >
-                    Ir al Paso 2 →
-                  </button>
-                </div>
               </section>
             )}
 
-            {/* PASO 2: PÁGINA DE SERVICIOS, PUBLICIDADES, ÍCONOS, CONFIGURACIONES Y MINI TUTORIAL */}
+            {/* PASO 2: SERVICIOS Y PUBLICIDADES (SOLO LECTURA Y RESERVA PARA EL CLIENTE) */}
             {navTab === "servicios_promo" && (
               <div className="space-y-5">
-                {/* Barra de estado + Íconos de acción y configuraciones */}
                 <section className={`${panelCard} p-4 space-y-3`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -4008,60 +3940,37 @@ export default function App() {
                         onClick={() => setNavTab("entrada")}
                         className="px-3 py-1.5 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/20 border border-white/20"
                       >
-                        ← Paso 1
+                        ← Entrada
                       </button>
                       <div>
                         <span className="text-[10px] uppercase tracking-[0.2em] text-amber-300 font-semibold block">
-                          PASO 2 • SERVICIOS Y PUBLICIDADES
+                          SERVICIOS Y PROMOCIONES
                         </span>
                         <p className="text-xs text-zinc-200 font-semibold">
                           {activeSession
-                            ? `${activeSession.name} (${sessionClock})`
-                            : "Visitante"}
+                            ? `${activeSession.name} • ${activeSession.email} (${sessionClock})`
+                            : "Cliente"}
                         </p>
                       </div>
                     </div>
 
-                    {/* Íconos rápidos de funciones y configuraciones */}
-                    <div className="flex items-center gap-1.5 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTutorialSkipped(false);
-                          setTutorialIndex(0);
-                        }}
-                        title="Ver mini tutorial paso a paso"
-                        className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 font-semibold"
-                      >
-                        💡 Guía
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowAddServiceBox((v) => !v)}
-                        title="Agregar más servicios (+1, +2...)"
-                        className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 font-semibold"
-                      >
-                        + Servicio
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowQuickConfig((v) => !v)}
-                        title="Configuraciones rápidas de tema y fondo"
-                        className={`px-3 py-1.5 rounded-full font-bold ${
-                          showQuickConfig ? palette.activePill : "bg-white/10 border border-white/20"
-                        }`}
-                      >
-                        ⚙️ Ajustes
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTutorialSkipped(false);
+                        setTutorialIndex(0);
+                      }}
+                      className="px-3 py-1.5 rounded-full text-xs bg-white/10 hover:bg-white/20 border border-white/20 font-semibold"
+                    >
+                      💡 Guía
+                    </button>
                   </div>
 
-                  {/* Mini tutorial guiado uno a uno con Omitir y Siguiente */}
                   {!tutorialSkipped && (
                     <div className="rounded-2xl border border-amber-300/45 bg-gradient-to-r from-rose-500/15 via-amber-400/10 to-emerald-500/15 backdrop-blur-xl p-4 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[10px] uppercase tracking-[0.2em] text-amber-300 font-bold">
-                          MINI TUTORIAL • {tutorialIndex + 1} DE {TOUR_STEPS.length}
+                          GUÍA • {tutorialIndex + 1} DE {TOUR_STEPS.length}
                         </span>
                         <button
                           type="button"
@@ -4113,162 +4022,13 @@ export default function App() {
                       </div>
                     </div>
                   )}
-
-                  {/* Configuraciones rápidas desplegables */}
-                  {showQuickConfig && (
-                    <div className={`${subCard} p-3.5 space-y-2.5 text-xs`}>
-                      <p className="font-bold text-white">
-                        Configuración rápida de apariencia
-                      </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {Object.values(COLOR_PALETTES).map((pal) => (
-                          <button
-                            key={pal.id}
-                            type="button"
-                            onClick={() =>
-                              setState((prev) => ({
-                                ...prev,
-                                paletteId: pal.id,
-                              }))
-                            }
-                            className={`px-3 py-1.5 rounded-full text-[11px] font-semibold border ${
-                              state.paletteId === pal.id
-                                ? palette.activePill
-                                : "bg-black/35 border-white/15 text-zinc-300"
-                            }`}
-                          >
-                            {pal.label}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setState((prev) => ({
-                              ...prev,
-                              snowEnabled: !prev.snowEnabled,
-                            }))
-                          }
-                          className="px-3 py-1.5 rounded-full bg-white/10 border border-white/20 text-[11px] font-semibold"
-                        >
-                          Nieve: {state.snowEnabled ? "Activa ❄" : "Pausada"}
-                        </button>
-                        <label className="px-3 py-1.5 rounded-full bg-white/10 border border-white/20 text-[11px] font-semibold cursor-pointer">
-                          Cambiar fondo 📷
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={async (e) => {
-                              const file = e.target.files?.[0];
-                              if (!file) return;
-                              const dataUrl = await readImageFileAsDataUrl(
-                                file,
-                                1400,
-                                0.78
-                              );
-                              setState((prev) => ({
-                                ...prev,
-                                bgImage: dataUrl,
-                              }));
-                            }}
-                          />
-                        </label>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Formulario para agregar +1, +2 servicios adicionales */}
-                  {showAddServiceBox && (
-                    <form
-                      onSubmit={handleAddExtraService}
-                      className={`${subCard} p-3.5 space-y-2 text-xs`}
-                    >
-                      <p className="font-bold text-amber-300">
-                        Agregar nuevo servicio (+1)
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          placeholder="Nombre del servicio"
-                          value={extraServiceForm.name}
-                          onChange={(e) =>
-                            setExtraServiceForm({
-                              ...extraServiceForm,
-                              name: e.target.value,
-                            })
-                          }
-                          className="px-3 py-2 rounded-xl bg-black/45 border border-white/20"
-                        />
-                        <input
-                          type="number"
-                          step="0.5"
-                          placeholder="Precio USD"
-                          value={extraServiceForm.priceUSD}
-                          onChange={(e) =>
-                            setExtraServiceForm({
-                              ...extraServiceForm,
-                              priceUSD: e.target.value,
-                            })
-                          }
-                          className="px-3 py-2 rounded-xl bg-black/45 border border-white/20"
-                        />
-                      </div>
-                      <input
-                        type="text"
-                        placeholder="Descripción corta"
-                        value={extraServiceForm.desc}
-                        onChange={(e) =>
-                          setExtraServiceForm({
-                            ...extraServiceForm,
-                            desc: e.target.value,
-                          })
-                        }
-                        className="w-full px-3 py-2 rounded-xl bg-black/45 border border-white/20"
-                      />
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="px-3 py-1.5 rounded-full bg-white/10 border border-white/20 cursor-pointer text-[11px]">
-                          {extraServiceForm.img
-                            ? "Foto lista ✓"
-                            : "+ Foto galería"}
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={async (e) => {
-                              const file = e.target.files?.[0];
-                              if (!file) return;
-                              const dataUrl = await readImageFileAsDataUrl(
-                                file,
-                                900,
-                                0.8
-                              );
-                              setExtraServiceForm((prev) => ({
-                                ...prev,
-                                img: dataUrl,
-                              }));
-                            }}
-                          />
-                        </label>
-                        <button
-                          type="submit"
-                          className={`px-4 py-1.5 rounded-full font-bold ${palette.primaryBtn}`}
-                        >
-                          Guardar Servicio
-                        </button>
-                      </div>
-                    </form>
-                  )}
                 </section>
 
-                {/* TARJETAS VERTICALES LIQUID GLASS (NOMBRE ARRIBA, FOTO ABAJO EN GALERÍA)
-                    Dimensionadas para verse los 4 primeros servicios con foto + botón +1 / +2 */}
                 <section className={`${panelCard} p-4 space-y-3`}>
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-300 font-semibold">
-                        TARJETAS VERTICALES • LIQUID GLASS
+                        CATÁLOGO DE SERVICIOS
                       </span>
                       <h3 className="text-lg font-serif text-white">
                         Servicios ({state.services.length})
@@ -4276,124 +4036,58 @@ export default function App() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setShowAddServiceBox((v) => !v)}
-                      className="px-3 py-1 rounded-full text-[11px] font-bold bg-white/15 hover:bg-white/25 border border-white/25 text-amber-200"
+                      onClick={() => {
+                        setBookingStep(1);
+                        setNavTab("citas");
+                      }}
+                      className={`px-3.5 py-1.5 rounded-full text-[11px] font-bold ${palette.primaryBtn}`}
                     >
-                      +{Math.max(1, state.services.length - 3)} servicios 📷
+                      Reservar turno →
                     </button>
                   </div>
 
-                  {/* Cuadrícula de 4 tarjetas verticales compactas para ver los 4 primeros con sus fotos */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    {state.services.slice(0, 4).map((srv) => {
-                      const isEditing = editingPriceId === srv.id;
-                      return (
-                        <div
-                          key={srv.id}
-                          className="rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_10px_24px_rgba(0,0,0,0.45)] overflow-hidden flex flex-col justify-between"
-                        >
-                          {/* Nombre arriba + precio modificable */}
-                          <div className="p-2.5 space-y-1 border-b border-white/15 bg-white/[0.04]">
-                            <p
-                              onClick={() => {
-                                setBooking((prev) => ({
-                                  ...prev,
-                                  serviceId: srv.id,
-                                }));
-                                setBookingStep(2);
-                                setNavTab("citas");
-                              }}
-                              className="text-xs font-bold text-white line-clamp-2 cursor-pointer"
-                            >
-                              {srv.name}
-                            </p>
+                    {state.services.slice(0, 4).map((srv) => (
+                      <div
+                        key={srv.id}
+                        onClick={() => {
+                          setBooking((prev) => ({
+                            ...prev,
+                            serviceId: srv.id,
+                          }));
+                          setBookingStep(2);
+                          setNavTab("citas");
+                        }}
+                        className="rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_10px_24px_rgba(0,0,0,0.45)] overflow-hidden flex flex-col justify-between cursor-pointer hover:border-amber-300/60 transition"
+                      >
+                        <div className="p-2.5 space-y-1 border-b border-white/15 bg-white/[0.04]">
+                          <p className="text-xs font-bold text-white line-clamp-2">
+                            {srv.name}
+                          </p>
+                          <p className="text-[11px] font-extrabold text-amber-300">
+                            ${srv.priceUSD} • Bs. {toBs(srv.priceUSD)}
+                          </p>
+                        </div>
 
-                            {isEditing ? (
-                              <div className="flex items-center gap-1">
-                                <input
-                                  type="number"
-                                  step="0.5"
-                                  value={tempPriceValue}
-                                  onChange={(e) =>
-                                    setTempPriceValue(e.target.value)
-                                  }
-                                  className="w-12 px-1.5 py-0.5 rounded bg-black/60 border border-amber-300/60 text-[11px] font-bold text-amber-300"
-                                  autoFocus
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleUpdateServicePrice(
-                                      srv.id,
-                                      tempPriceValue
-                                    )
-                                  }
-                                  className="px-1.5 py-0.5 rounded bg-emerald-400 text-zinc-950 text-[10px] font-bold"
-                                >
-                                  ✓
-                                </button>
-                              </div>
+                        <div className="p-2">
+                          <div className="aspect-[3/4] w-full rounded-xl overflow-hidden border border-white/15 bg-black/35 flex items-center justify-center">
+                            {srv.img ? (
+                              <img
+                                src={srv.img}
+                                alt={srv.name}
+                                className="h-full w-full object-cover"
+                              />
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingPriceId(srv.id);
-                                  setTempPriceValue(String(srv.priceUSD));
-                                }}
-                                className="text-[11px] font-extrabold text-amber-300"
-                              >
-                                ${srv.priceUSD} ✎
-                              </button>
+                              <span className="text-[10px] text-zinc-400 px-1 text-center">
+                                {srv.desc}
+                              </span>
                             )}
                           </div>
-
-                          {/* Recuadro de imagen abajo para seleccionar en galería */}
-                          <div className="p-2 space-y-1.5">
-                            <div
-                              onClick={() => {
-                                setBooking((prev) => ({
-                                  ...prev,
-                                  serviceId: srv.id,
-                                }));
-                                setBookingStep(2);
-                                setNavTab("citas");
-                              }}
-                              className="aspect-[3/4] w-full rounded-xl overflow-hidden border border-white/15 bg-black/35 cursor-pointer flex items-center justify-center"
-                            >
-                              {srv.img ? (
-                                <img
-                                  src={srv.img}
-                                  alt={srv.name}
-                                  className="h-full w-full object-cover"
-                                />
-                              ) : (
-                                <span className="text-[10px] text-zinc-400 px-1 text-center">
-                                  Sin foto
-                                </span>
-                              )}
-                            </div>
-
-                            <label className="block w-full text-center py-1 rounded-xl text-[10px] font-bold bg-white/12 hover:bg-white/22 border border-white/20 cursor-pointer text-zinc-100">
-                              📷 Galería
-                              <input
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                onChange={(e) =>
-                                  handleUpdateServicePhoto(
-                                    srv.id,
-                                    e.target.files?.[0]
-                                  )
-                                }
-                              />
-                            </label>
-                          </div>
                         </div>
-                      );
-                    })}
+                      </div>
+                    ))}
                   </div>
 
-                  {/* Desplazamiento horizontal para servicios adicionales (+1, +2, mascarillas, promociones) */}
                   {state.services.length > 4 && (
                     <div className="pt-2 border-t border-white/15 space-y-2">
                       <div className="flex items-center justify-between text-[11px] text-zinc-300">
@@ -4406,35 +4100,26 @@ export default function App() {
                         {state.services.slice(4).map((srv) => (
                           <div
                             key={srv.id}
-                            className="w-44 shrink-0 rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl overflow-hidden flex flex-col justify-between"
+                            onClick={() => {
+                              setBooking((prev) => ({
+                                ...prev,
+                                serviceId: srv.id,
+                              }));
+                              setBookingStep(2);
+                              setNavTab("citas");
+                            }}
+                            className="w-44 shrink-0 rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl overflow-hidden flex flex-col justify-between cursor-pointer hover:border-amber-300/60 transition"
                           >
                             <div className="p-2.5 border-b border-white/15">
                               <p className="text-xs font-bold text-white line-clamp-2">
                                 {srv.name}
                               </p>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingPriceId(srv.id);
-                                  setTempPriceValue(String(srv.priceUSD));
-                                }}
-                                className="text-[11px] font-extrabold text-amber-300 mt-0.5"
-                              >
-                                ${srv.priceUSD} • Bs. {toBs(srv.priceUSD)} ✎
-                              </button>
+                              <p className="text-[11px] font-extrabold text-amber-300 mt-0.5">
+                                ${srv.priceUSD} • Bs. {toBs(srv.priceUSD)}
+                              </p>
                             </div>
-                            <div className="p-2 space-y-1.5">
-                              <div
-                                onClick={() => {
-                                  setBooking((prev) => ({
-                                    ...prev,
-                                    serviceId: srv.id,
-                                  }));
-                                  setBookingStep(2);
-                                  setNavTab("citas");
-                                }}
-                                className="aspect-[4/3] w-full rounded-xl overflow-hidden border border-white/15 bg-black/35 cursor-pointer flex items-center justify-center"
-                              >
+                            <div className="p-2">
+                              <div className="aspect-[4/3] w-full rounded-xl overflow-hidden border border-white/15 bg-black/35 flex items-center justify-center">
                                 {srv.img ? (
                                   <img
                                     src={srv.img}
@@ -4442,25 +4127,11 @@ export default function App() {
                                     className="h-full w-full object-cover"
                                   />
                                 ) : (
-                                  <span className="text-[10px] text-zinc-400">
-                                    Añadir foto
+                                  <span className="text-[10px] text-zinc-300 px-2 text-center line-clamp-3">
+                                    {srv.desc}
                                   </span>
                                 )}
                               </div>
-                              <label className="block w-full text-center py-1 rounded-xl text-[10px] font-bold bg-white/12 hover:bg-white/22 border border-white/20 cursor-pointer">
-                                📷 Galería
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  className="hidden"
-                                  onChange={(e) =>
-                                    handleUpdateServicePhoto(
-                                      srv.id,
-                                      e.target.files?.[0]
-                                    )
-                                  }
-                                />
-                              </label>
                             </div>
                           </div>
                         ))}
@@ -4469,7 +4140,6 @@ export default function App() {
                   )}
                 </section>
 
-                {/* DESPLAZAMIENTO HORIZONTAL PARA CORTES Y PUBLICIDADES (MANTIENE ALTURA COMPACTA) */}
                 <section className={`${panelCard} p-4 space-y-3`}>
                   <div className="flex items-center justify-between">
                     <div>
@@ -4486,57 +4156,23 @@ export default function App() {
                     {featuredCutsList.map((fc) => (
                       <div
                         key={fc.id}
-                        className="w-44 shrink-0 rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl overflow-hidden flex flex-col justify-between"
+                        onClick={() => {
+                          setBooking((prev) => ({
+                            ...prev,
+                            serviceId: fc.serviceId || prev.serviceId,
+                            selectedModelCut: fc.name,
+                          }));
+                          setBookingStep(1);
+                          setNavTab("citas");
+                        }}
+                        className="w-44 shrink-0 rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl overflow-hidden flex flex-col justify-between cursor-pointer hover:border-amber-300/60 transition"
                       >
                         <div className="p-2.5 border-b border-white/15">
-                          {editingFeaturedId === fc.id ? (
-                            <div className="flex items-center gap-1">
-                              <input
-                                type="text"
-                                value={tempFeaturedName}
-                                onChange={(e) =>
-                                  setTempFeaturedName(e.target.value)
-                                }
-                                className="w-full px-1.5 py-0.5 rounded bg-black/60 border border-amber-300/60 text-[11px] text-white"
-                                autoFocus
-                              />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleUpdateFeaturedCutName(
-                                    fc.id,
-                                    tempFeaturedName
-                                  )
-                                }
-                                className="px-1.5 py-0.5 rounded bg-emerald-400 text-zinc-950 text-[10px] font-bold"
-                              >
-                                ✓
-                              </button>
-                            </div>
-                          ) : (
-                            <p
-                              onClick={() => {
-                                setEditingFeaturedId(fc.id);
-                                setTempFeaturedName(fc.name);
-                              }}
-                              className="text-xs font-bold text-white truncate cursor-pointer"
-                            >
-                              {fc.name}
-                            </p>
-                          )}
+                          <p className="text-xs font-bold text-white truncate">
+                            {fc.name}
+                          </p>
                         </div>
-                        <div
-                          onClick={() => {
-                            setBooking((prev) => ({
-                              ...prev,
-                              serviceId: fc.serviceId || prev.serviceId,
-                              selectedModelCut: fc.name,
-                            }));
-                            setBookingStep(1);
-                            setNavTab("citas");
-                          }}
-                          className="aspect-[3/4] w-full bg-black/35 cursor-pointer overflow-hidden"
-                        >
+                        <div className="aspect-[3/4] w-full bg-black/35 overflow-hidden">
                           {fc.img && (
                             <img
                               src={fc.img}
@@ -4544,22 +4180,6 @@ export default function App() {
                               className="h-full w-full object-cover"
                             />
                           )}
-                        </div>
-                        <div className="p-2 border-t border-white/15">
-                          <label className="block w-full text-center py-1 rounded-xl text-[10px] font-bold bg-white/12 hover:bg-white/22 border border-white/20 cursor-pointer text-amber-200">
-                            + Foto galería 📷
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              onChange={(e) =>
-                                handleUpdateFeaturedCutPhoto(
-                                  fc.id,
-                                  e.target.files?.[0]
-                                )
-                              }
-                            />
-                          </label>
                         </div>
                       </div>
                     ))}
@@ -4598,7 +4218,6 @@ export default function App() {
                   </div>
                 </section>
 
-                {/* RESEÑAS EN DESPLAZAMIENTO HORIZONTAL + FORMULARIO COMPACTO */}
                 <section className={`${panelCard} p-4 space-y-3`}>
                   <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-200">
                     Reseñas (desliza →)
@@ -4635,7 +4254,13 @@ export default function App() {
                       setState((prev) => ({
                         ...prev,
                         reviews: [
-                          { id: "r_" + Date.now(), ...newReview },
+                          {
+                            id: "r_" + Date.now(),
+                            author: newReview.author.trim(),
+                            rating: newReview.rating,
+                            comment: newReview.comment.trim(),
+                            img: "",
+                          },
                           ...prev.reviews,
                         ],
                         activityHistory: appendLog(
@@ -4669,33 +4294,8 @@ export default function App() {
                       onChange={(e) =>
                         setNewReview({ ...newReview, comment: e.target.value })
                       }
-                      className="sm:col-span-2 px-3 py-2 rounded-xl bg-black/40 border border-white/15"
+                      className="px-3 py-2 rounded-xl bg-black/40 border border-white/15"
                     />
-                    <label className="sm:col-span-2 px-3 py-2 rounded-xl bg-white/[0.06] border border-white/20 cursor-pointer flex items-center justify-between text-zinc-200">
-                      <span className="truncate">
-                        {newReview.img
-                          ? "Foto adjunta ✓"
-                          : "Foto desde galería (opcional)"}
-                      </span>
-                      <span className={`${palette.accentText} font-bold`}>
-                        📷
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          const dataUrl = await readImageFileAsDataUrl(
-                            file,
-                            800,
-                            0.75
-                          );
-                          setNewReview((prev) => ({ ...prev, img: dataUrl }));
-                        }}
-                      />
-                    </label>
                     <button
                       type="submit"
                       className={`py-2 px-4 rounded-xl font-bold ${palette.primaryBtn}`}
@@ -5048,7 +4648,6 @@ export default function App() {
                   <h2 className="text-xl font-serif text-white">Productos</h2>
                 </div>
 
-                {/* Desplazamiento horizontal en productos */}
                 <div className="flex gap-3 overflow-x-auto pb-2">
                   {state.products.map((p) => (
                     <div
@@ -5068,38 +4667,13 @@ export default function App() {
                           </p>
                         </div>
                       </div>
-                      <div className="p-3 pt-0 space-y-1.5">
+                      <div className="p-3 pt-0">
                         <button
                           onClick={() => addToCart(p.id)}
                           className="w-full py-2 rounded-full text-xs font-bold bg-white/15 hover:bg-white/25 border border-white/20"
                         >
                           Agregar ({cart[p.id] || 0})
                         </button>
-                        <label className="block w-full text-center py-1.5 rounded-full text-[11px] font-semibold bg-black/35 border border-white/15 cursor-pointer text-zinc-300">
-                          Cambiar foto 📷
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={async (e) => {
-                              const file = e.target.files?.[0];
-                              if (!file) return;
-                              const dataUrl = await readImageFileAsDataUrl(
-                                file,
-                                800,
-                                0.78
-                              );
-                              setState((prev) => ({
-                                ...prev,
-                                products: prev.products.map((item) =>
-                                  item.id === p.id
-                                    ? { ...item, img: dataUrl }
-                                    : item
-                                ),
-                              }));
-                            }}
-                          />
-                        </label>
                       </div>
                     </div>
                   ))}
@@ -5177,6 +4751,7 @@ export default function App() {
                   >
                     <input
                       type="text"
+                      required
                       placeholder="Nombre y apellido"
                       value={authForm.name}
                       onChange={(e) =>
@@ -5186,6 +4761,7 @@ export default function App() {
                     />
                     <input
                       type="tel"
+                      required
                       placeholder="Número de celular (ej. 04120000000)"
                       value={authForm.phone}
                       onChange={(e) =>
@@ -5195,12 +4771,13 @@ export default function App() {
                     />
                     <input
                       type="email"
-                      placeholder="Correo (opcional)"
+                      required
+                      placeholder="Correo electrónico (obligatorio)"
                       value={authForm.email}
                       onChange={(e) =>
                         setAuthForm({ ...authForm, email: e.target.value })
                       }
-                      className="w-full px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/15"
+                      className="w-full px-3.5 py-2.5 rounded-2xl bg-black/40 border border-amber-300/35"
                     />
                     <div className="flex flex-wrap gap-2">
                       <button
@@ -5212,7 +4789,7 @@ export default function App() {
                       </button>
                       <input
                         type="text"
-                        placeholder="Código 6 dígitos (opcional)"
+                        placeholder="Código 6 dígitos"
                         value={codeInput}
                         onChange={(e) => setCodeInput(e.target.value)}
                         className="flex-1 min-w-[140px] px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/15"
