@@ -44,13 +44,23 @@ async function sbRequest(path, { method = "GET", body } = {}) {
   return text ? JSON.parse(text) : null;
 }
 
+const normalizeCedula = (val = "") =>
+  String(val || "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "");
+
 const mapClientToDb = (c) => {
+  const cleanCedula = normalizeCedula(c.cedula || "");
   const cleanName = String(c.name || "").trim();
+  const slugSource =
+    cleanCedula || cleanName || String(c.phone || "").trim() || "anon";
   const id =
     c.id ||
-    `cli_${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "_") || "anon"}`;
+    `cli_${slugSource.toLowerCase().replace(/[^a-z0-9]+/g, "_") || "anon"}`;
   return {
     id,
+    cedula: cleanCedula,
     name: cleanName,
     phone: String(c.phone || "").trim(),
     email: String(c.email || "").trim(),
@@ -62,6 +72,7 @@ const mapClientToDb = (c) => {
 
 const mapClientFromDb = (row) => ({
   id: row.id,
+  cedula: normalizeCedula(row.cedula || ""),
   name: row.name || "",
   phone: row.phone || "",
   email: row.email || "",
@@ -83,7 +94,7 @@ const mapApptToDb = (a) => ({
   note: a.note || "",
   payment_channel: a.paymentChannel || "",
   reference: a.reference || "",
-  cedula: a.cedula || "",
+  cedula: normalizeCedula(a.cedula || ""),
   has_receipt: Boolean(a.hasReceipt),
   status: a.status || "por_confirmar",
 });
@@ -102,7 +113,7 @@ const mapApptFromDb = (row) => ({
   note: row.note || "",
   paymentChannel: row.payment_channel || "",
   reference: row.reference || "",
-  cedula: row.cedula || "",
+  cedula: normalizeCedula(row.cedula || ""),
   hasReceipt: Boolean(row.has_receipt),
   status: row.status || "por_confirmar",
 });
@@ -572,7 +583,7 @@ export default function App() {
   };
 
   const syncClientToCloud = useCallback(async (clientObj) => {
-    if (!cloudEnabled || !clientObj?.name) return;
+    if (!cloudEnabled || (!clientObj?.name && !clientObj?.cedula)) return;
     try {
       await sbRequest("barber_clients", {
         method: "POST",
@@ -660,15 +671,24 @@ export default function App() {
   const [selectedClientKey, setSelectedClientKey] = useState("");
   const [clientSearch, setClientSearch] = useState("");
   const [newClientForm, setNewClientForm] = useState({
+    cedula: "",
     name: "",
     phone: "",
     email: "",
   });
 
-  const [authForm, setAuthForm] = useState({ name: "", phone: "", email: "" });
+  const [authForm, setAuthForm] = useState({
+    cedula: "",
+    name: "",
+    phone: "",
+    email: "",
+    needsRegistration: false,
+    foundExisting: false,
+  });
   const [generatedCode, setGeneratedCode] = useState("");
   const [codeInput, setCodeInput] = useState("");
   const [authNotice, setAuthNotice] = useState("");
+  const [authLoading, setAuthLoading] = useState(false);
 
   const todayObj = new Date(now);
   const [calYear, setCalYear] = useState(todayObj.getFullYear());
@@ -803,14 +823,17 @@ export default function App() {
 
         if (prev.clientSession && current >= prev.clientSession.expiresAt) {
           setAuthForm({
-            name: prev.clientSession.name,
-            phone: prev.clientSession.phone,
-            email: prev.clientSession.email,
+            cedula: prev.clientSession.cedula || "",
+            name: prev.clientSession.name || "",
+            phone: prev.clientSession.phone || "",
+            email: prev.clientSession.email || "",
+            needsRegistration: false,
+            foundExisting: Boolean(prev.clientSession.cedula),
           });
           setCodeInput("");
           setGeneratedCode("");
           setAuthNotice(
-            "Tu sesión de 15 minutos expiró. Ingresa de nuevo con tu nombre, apellido, celular y correo."
+            "Tu sesión de 15 minutos expiró. Ingresa de nuevo con tu cédula."
           );
           nextState = {
             ...nextState,
@@ -960,6 +983,14 @@ export default function App() {
       ? state.clientSession
       : null;
 
+  useEffect(() => {
+    if (activeSession?.cedula) {
+      setBooking((prev) =>
+        prev.cedula ? prev : { ...prev, cedula: activeSession.cedula }
+      );
+    }
+  }, [activeSession]);
+
   const remainingSec = activeSession
     ? Math.max(0, Math.floor((activeSession.expiresAt - now) / 1000))
     : 0;
@@ -978,22 +1009,26 @@ export default function App() {
 
   const sortedClientsAZ = useMemo(() => {
     const raw = Array.isArray(state.clients) ? state.clients : [];
-    const byName = new Map();
+    const byKey = new Map();
 
     for (const c of raw) {
       const name = String(c.name || "").trim();
-      if (!name) continue;
-      const key = name.toLowerCase();
-      const prev = byName.get(key) || {
+      const cedula = normalizeCedula(c.cedula || "");
+      if (!name && !cedula) continue;
+      const key = cedula || name.toLowerCase();
+      const prev = byKey.get(key) || {
         id: c.id,
         key,
-        name,
+        cedula,
+        name: name || `Cliente ${cedula}`,
         phone: c.phone || "",
         email: c.email || "",
         totalSpentUSD: 0,
         visits: [],
       };
       prev.id = c.id || prev.id;
+      prev.cedula = cedula || prev.cedula;
+      prev.name = name || prev.name;
       prev.phone = c.phone || prev.phone;
       prev.email = c.email || prev.email;
       prev.totalSpentUSD = Math.max(
@@ -1003,18 +1038,20 @@ export default function App() {
       if (Array.isArray(c.visits) && c.visits.length > 0) {
         prev.visits = [...c.visits, ...prev.visits];
       }
-      byName.set(key, prev);
+      byKey.set(key, prev);
     }
 
     for (const apt of state.appointments || []) {
       const name = String(apt.clientName || "").trim();
-      if (!name) continue;
-      const key = name.toLowerCase();
-      const existing = byName.get(key);
+      const cedula = normalizeCedula(apt.cedula || "");
+      if (!name && !cedula) continue;
+      const key = cedula || name.toLowerCase();
+      const existing = byKey.get(key);
       if (!existing) {
-        byName.set(key, {
+        byKey.set(key, {
           key,
-          name,
+          cedula,
+          name: name || `Cliente ${cedula}`,
           phone: apt.phone || "",
           email: apt.email || "",
           totalSpentUSD: apt.status === "completada" ? Number(apt.priceUSD || 0) : 0,
@@ -1025,15 +1062,17 @@ export default function App() {
                     date: apt.date,
                     service: apt.serviceName,
                     amountUSD: apt.priceUSD,
-                    type: "Confirmado",
+                    type: `Confirmado (${apt.time})`,
                   },
                 ]
               : [],
         });
+      } else if (!existing.cedula && cedula) {
+        existing.cedula = cedula;
       }
     }
 
-    return Array.from(byName.values()).sort((a, b) =>
+    return Array.from(byKey.values()).sort((a, b) =>
       a.name.localeCompare(b.name, "es", { sensitivity: "base" })
     );
   }, [state.clients, state.appointments]);
@@ -1044,6 +1083,7 @@ export default function App() {
     return sortedClientsAZ.filter(
       (c) =>
         c.name.toLowerCase().includes(q) ||
+        normalizeCedula(c.cedula || "").toLowerCase().includes(q) ||
         String(c.phone || "").toLowerCase().includes(q) ||
         String(c.email || "").toLowerCase().includes(q)
     );
@@ -1137,16 +1177,18 @@ export default function App() {
     }));
   };
 
-  const upsertClientRecord = (list, { name, phone, email }) => {
+  const upsertClientRecord = (list, { cedula, name, phone, email }) => {
+    const cleanCedula = normalizeCedula(cedula || "");
     const cleanName = String(name || "").trim();
     const cleanPhone = String(phone || "").trim();
     const cleanEmail = String(email || "").trim();
     const phoneDigits = normalizePhoneDigits(cleanPhone);
 
-    if (!cleanName && !phoneDigits) return list;
+    if (!cleanCedula && !cleanName && !phoneDigits) return list;
 
     const idx = list.findIndex(
       (c) =>
+        (cleanCedula && normalizeCedula(c.cedula || "") === cleanCedula) ||
         (cleanName &&
           String(c.name || "").trim().toLowerCase() === cleanName.toLowerCase()) ||
         (phoneDigits && normalizePhoneDigits(c.phone) === phoneDigits)
@@ -1156,6 +1198,7 @@ export default function App() {
       const updated = [...list];
       updated[idx] = {
         ...updated[idx],
+        cedula: cleanCedula || normalizeCedula(updated[idx].cedula || ""),
         name: cleanName || updated[idx].name,
         phone: cleanPhone || updated[idx].phone,
         email: cleanEmail || updated[idx].email,
@@ -1166,8 +1209,11 @@ export default function App() {
     return [
       ...list,
       {
-        id: `cli_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        name: cleanName || `Cliente ${cleanPhone}`,
+        id: `cli_${cleanCedula || Date.now()}_${Math.random()
+          .toString(36)
+          .slice(2, 6)}`,
+        cedula: cleanCedula,
+        name: cleanName || `Cliente ${cleanCedula || cleanPhone}`,
         phone: cleanPhone,
         email: cleanEmail,
         totalSpentUSD: 0,
@@ -1176,16 +1222,158 @@ export default function App() {
     ];
   };
 
+  const findClientByCedula = useCallback(
+    async (rawCedula) => {
+      const cleanCedula = normalizeCedula(rawCedula || "");
+      if (!cleanCedula) return null;
+
+      if (cloudEnabled) {
+        try {
+          const rows = await sbRequest(
+            `barber_clients?cedula=eq.${encodeURIComponent(cleanCedula)}&select=*`
+          );
+          if (Array.isArray(rows) && rows.length > 0) {
+            return mapClientFromDb(rows[0]);
+          }
+        } catch {}
+      }
+
+      const localClient = (state.clients || []).find(
+        (c) => normalizeCedula(c.cedula || "") === cleanCedula
+      );
+      if (localClient) {
+        return { ...localClient, cedula: cleanCedula };
+      }
+
+      const apptMatch = (state.appointments || []).find(
+        (a) => normalizeCedula(a.cedula || "") === cleanCedula
+      );
+      if (apptMatch) {
+        return {
+          id: `cli_${cleanCedula.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+          cedula: cleanCedula,
+          name: apptMatch.clientName || `Cliente ${cleanCedula}`,
+          phone: apptMatch.phone || "",
+          email: apptMatch.email || "",
+          totalSpentUSD: 0,
+          visits: [],
+        };
+      }
+
+      return null;
+    },
+    [state.clients, state.appointments]
+  );
+
+  const openClientSession = useCallback(
+    (clientData, logActionText) => {
+      const cleanCedula = normalizeCedula(clientData.cedula || "");
+      const cleanName = String(clientData.name || "").trim();
+      const cleanPhone = String(clientData.phone || "").trim();
+      const cleanEmail = String(clientData.email || "").trim();
+
+      const session = {
+        id: clientData.id,
+        cedula: cleanCedula,
+        name: cleanName,
+        phone: cleanPhone,
+        email: cleanEmail,
+        expiresAt: Date.now() + SESSION_DURATION_MS,
+      };
+
+      const nextClients = upsertClientRecord(state.clients || [], session);
+      const savedClient = nextClients.find(
+        (c) =>
+          (cleanCedula && normalizeCedula(c.cedula || "") === cleanCedula) ||
+          c.name.toLowerCase() === cleanName.toLowerCase()
+      );
+
+      setState((prev) => ({
+        ...prev,
+        clients: nextClients,
+        clientSession: session,
+        activityHistory: appendLog(
+          prev,
+          "Clientes",
+          logActionText ||
+            `Acceso cliente (${session.name} • Cédula ${session.cedula}) — Sesión 15m`
+        ),
+      }));
+
+      if (savedClient) {
+        syncClientToCloud(savedClient);
+      }
+
+      setBooking((prev) => ({ ...prev, cedula: cleanCedula || prev.cedula }));
+      setAuthForm({
+        cedula: cleanCedula,
+        name: cleanName,
+        phone: cleanPhone,
+        email: cleanEmail,
+        needsRegistration: false,
+        foundExisting: true,
+      });
+      setAuthNotice("");
+      setTutorialSkipped(false);
+      setTutorialIndex(0);
+      setNavTab("servicios_promo");
+    },
+    [state.clients, syncClientToCloud]
+  );
+
+  const handleCheckCedulaOrLogin = async (e) => {
+    e.preventDefault();
+    const cleanCedula = normalizeCedula(authForm.cedula || "");
+    if (cleanCedula.length < 4) {
+      setAuthNotice("Ingresa tu número de cédula para continuar.");
+      return;
+    }
+
+    setAuthLoading(true);
+    setAuthNotice("Buscando tu cédula en Barber Studio Rodriguez...");
+
+    try {
+      const existing = await findClientByCedula(cleanCedula);
+      if (existing && existing.name) {
+        openClientSession(
+          { ...existing, cedula: cleanCedula },
+          `Ingreso directo por cédula (${existing.name} • ${cleanCedula}) — Sesión 15m`
+        );
+        return;
+      }
+
+      setAuthForm((prev) => ({
+        ...prev,
+        cedula: cleanCedula,
+        needsRegistration: true,
+        foundExisting: false,
+      }));
+      setAuthNotice(
+        `La cédula ${cleanCedula} no está registrada aún. Completa tu nombre, celular y correo para registrarte una sola vez.`
+      );
+    } catch (err) {
+      setAuthNotice(`Error al consultar la cédula: ${err.message}`);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
   const handleSendCode = (e) => {
     e.preventDefault();
+    const cleanCedula = normalizeCedula(authForm.cedula || "");
     const cleanName = authForm.name.trim();
     const cleanPhone = authForm.phone.trim();
     const cleanEmail = authForm.email.trim();
     const phoneDigits = normalizePhoneDigits(cleanPhone);
 
-    if (!cleanName || phoneDigits.length < 7 || !isValidEmail(cleanEmail)) {
+    if (
+      cleanCedula.length < 4 ||
+      !cleanName ||
+      phoneDigits.length < 7 ||
+      !isValidEmail(cleanEmail)
+    ) {
       setAuthNotice(
-        "Completa tu nombre y apellido, número de celular y un correo electrónico válido para enviar la verificación."
+        "Completa tu cédula, nombre y apellido, celular y un correo electrónico válido para enviar la verificación."
       );
       return;
     }
@@ -1198,51 +1386,34 @@ export default function App() {
     );
   };
 
-  const handleVerifyLoginAndAdvance = (e) => {
+  const handleRegisterAndLogin = (e) => {
     e.preventDefault();
+    const cleanCedula = normalizeCedula(authForm.cedula || "");
     const cleanName = authForm.name.trim();
     const cleanPhone = authForm.phone.trim();
     const cleanEmail = authForm.email.trim();
     const phoneDigits = normalizePhoneDigits(cleanPhone);
 
+    if (cleanCedula.length < 4) {
+      setAuthNotice("La cédula es obligatoria para registrarte e ingresar luego con ella.");
+      return;
+    }
     if (!cleanName || phoneDigits.length < 7 || !isValidEmail(cleanEmail)) {
       setAuthNotice(
-        "El correo electrónico es obligatorio. Ingresa tu nombre y apellido, celular y un correo válido para continuar."
+        "Completa tu nombre y apellido, número de celular y un correo electrónico válido para continuar."
       );
       return;
     }
 
-    const session = {
-      name: cleanName,
-      phone: cleanPhone,
-      email: cleanEmail,
-      expiresAt: Date.now() + SESSION_DURATION_MS,
-    };
-
-    const nextClients = upsertClientRecord(state.clients || [], session);
-    const savedClient = nextClients.find(
-      (c) => c.name.toLowerCase() === cleanName.toLowerCase()
+    openClientSession(
+      {
+        cedula: cleanCedula,
+        name: cleanName,
+        phone: cleanPhone,
+        email: cleanEmail,
+      },
+      `Cliente registrado con cédula ${cleanCedula} (${cleanName} • ${cleanEmail}) — Sesión 15m`
     );
-
-    setState((prev) => ({
-      ...prev,
-      clients: nextClients,
-      clientSession: session,
-      activityHistory: appendLog(
-        prev,
-        "Clientes",
-        `Cliente guardado (${session.name} • ${session.email}) — Sesión 15m`
-      ),
-    }));
-
-    if (savedClient) {
-      syncClientToCloud(savedClient);
-    }
-
-    setAuthNotice("");
-    setTutorialSkipped(false);
-    setTutorialIndex(0);
-    setNavTab("servicios_promo");
   };
 
   const daySlots = useMemo(
@@ -1292,7 +1463,7 @@ export default function App() {
     e.preventDefault();
     if (!activeSession || !isValidEmail(activeSession.email)) {
       setBookingMsg(
-        "Regístrate o inicia sesión en Perfil con tu nombre, apellido, celular y correo electrónico para continuar."
+        "Regístrate o inicia sesión en Perfil con tu cédula, nombre, apellido, celular y correo electrónico para continuar."
       );
       setNavTab("perfil");
       return;
@@ -1301,7 +1472,8 @@ export default function App() {
       setBookingMsg("Ese turno de 30 min ya no está disponible.");
       return;
     }
-    if (!booking.reference.trim() || !booking.cedula.trim()) {
+    const cleanPayCedula = normalizeCedula(booking.cedula || activeSession.cedula || "");
+    if (!booking.reference.trim() || !cleanPayCedula) {
       setBookingMsg("Ingresa el número de referencia y la cédula del autopago.");
       return;
     }
@@ -1321,18 +1493,22 @@ export default function App() {
       note: booking.note.trim(),
       paymentChannel: booking.paymentChannel,
       reference: booking.reference.trim(),
-      cedula: booking.cedula.trim(),
+      cedula: cleanPayCedula,
       hasReceipt: Boolean(booking.receiptImg),
       status: "por_confirmar",
     };
 
     const nextClients = upsertClientRecord(state.clients || [], {
+      cedula: activeSession.cedula || cleanPayCedula,
       name: activeSession.name,
       phone: activeSession.phone || "",
       email: activeSession.email || "",
     });
     const savedClient = nextClients.find(
-      (c) => c.name.toLowerCase() === activeSession.name.toLowerCase()
+      (c) =>
+        (activeSession.cedula &&
+          normalizeCedula(c.cedula || "") === normalizeCedula(activeSession.cedula)) ||
+        c.name.toLowerCase() === activeSession.name.toLowerCase()
     );
 
     const cleanPhone = String(state.barberWhatsapp || "584120000000").replace(
@@ -1342,6 +1518,7 @@ export default function App() {
     const waText = [
       "Hola barbero, el pago de la cita ya está listo.",
       `Cliente: ${activeSession.name}`,
+      activeSession.cedula ? `Cédula cliente: ${activeSession.cedula}` : "",
       activeSession.phone ? `Celular: ${activeSession.phone}` : "",
       activeSession.email ? `Correo: ${activeSession.email}` : "",
       `Servicio: ${srv.name} ($${srv.priceUSD} / Bs. ${toBs(srv.priceUSD)})`,
@@ -1349,7 +1526,7 @@ export default function App() {
       `Fecha y hora: ${selectedDateStr} a las ${booking.time}`,
       `Método: ${booking.paymentChannel}`,
       `Referencia: ${booking.reference.trim()}`,
-      `Cédula: ${booking.cedula.trim()}`,
+      `Cédula pagador: ${cleanPayCedula}`,
       `Captura: ${
         booking.receiptImg
           ? "Adjunta en app (" + (booking.receiptName || "comprobante") + ")"
@@ -1385,7 +1562,7 @@ export default function App() {
       ...prev,
       note: "",
       reference: "",
-      cedula: "",
+      cedula: activeSession.cedula || "",
       receiptImg: "",
       receiptName: "",
     }));
@@ -1429,6 +1606,7 @@ export default function App() {
     );
 
     let updatedClients = upsertClientRecord([...(state.clients || [])], {
+      cedula: target.cedula || "",
       name: target.clientName,
       phone: target.phone || "",
       email: target.email || "",
@@ -1437,21 +1615,29 @@ export default function App() {
     let touchedClient = null;
     let createdFiado = null;
 
-    const ensureClient = (name, phone, email) => {
+    const ensureClient = (cedula, name, phone, email) => {
+      const cleanCed = normalizeCedula(cedula || "");
       updatedClients = upsertClientRecord(updatedClients, {
+        cedula: cleanCed,
         name,
         phone,
         email,
       });
       return updatedClients.findIndex(
         (c) =>
+          (cleanCed && normalizeCedula(c.cedula || "") === cleanCed) ||
           (email && c.email && c.email.toLowerCase() === email.toLowerCase()) ||
           c.name.toLowerCase() === name.toLowerCase()
       );
     };
 
     if (nextStatus === "completada" && target.status !== "completada") {
-      const idx = ensureClient(target.clientName, target.phone, target.email);
+      const idx = ensureClient(
+        target.cedula,
+        target.clientName,
+        target.phone,
+        target.email
+      );
       const c = updatedClients[idx];
       updatedClients[idx] = {
         ...c,
@@ -1469,12 +1655,17 @@ export default function App() {
       };
       touchedClient = updatedClients[idx];
     } else {
-      const idx = ensureClient(target.clientName, target.phone, target.email);
+      const idx = ensureClient(
+        target.cedula,
+        target.clientName,
+        target.phone,
+        target.email
+      );
       touchedClient = updatedClients[idx];
     }
 
     if (nextStatus === "fiado" && target.status !== "fiado") {
-      ensureClient(target.clientName, target.phone, target.email);
+      ensureClient(target.cedula, target.clientName, target.phone, target.email);
       const amt = Number(target.priceUSD || 0);
       createdFiado = {
         id: "f_" + Date.now(),
@@ -1852,6 +2043,110 @@ export default function App() {
 
   const featuredCutsList = state.featuredCuts || INITIAL_FEATURED_CUTS;
   const currentTourStep = TOUR_STEPS[tutorialIndex] || TOUR_STEPS[0];
+
+  const renderClientAuthFields = (compact = false) => {
+    const cleanCedula = normalizeCedula(authForm.cedula || "");
+    const showRegFields = Boolean(authForm.needsRegistration && cleanCedula);
+
+    return (
+      <div className="space-y-3 text-xs">
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            required
+            placeholder="Cédula (ej. V-12345678 o 12345678)"
+            value={authForm.cedula}
+            onChange={(e) => {
+              const nextCed = e.target.value;
+              setAuthForm((prev) => ({
+                ...prev,
+                cedula: nextCed,
+                needsRegistration: false,
+                foundExisting: false,
+              }));
+              setAuthNotice("");
+            }}
+            className="flex-1 px-4 py-3 rounded-2xl bg-black/40 border border-amber-300/40 backdrop-blur-md text-white placeholder:text-zinc-400 font-semibold"
+          />
+          {!showRegFields && (
+            <button
+              type="button"
+              disabled={authLoading}
+              onClick={handleCheckCedulaOrLogin}
+              className={`px-5 py-3 rounded-2xl font-extrabold tracking-wide shrink-0 ${palette.primaryBtn}`}
+            >
+              {authLoading ? "Buscando..." : "Ingresar con Cédula →"}
+            </button>
+          )}
+        </div>
+
+        {showRegFields && (
+          <div className="space-y-3 pt-1 border-t border-white/15">
+            <p className="text-[11px] text-amber-300 font-semibold">
+              Primer ingreso para cédula {cleanCedula} — completa tus datos una sola vez:
+            </p>
+            <input
+              type="text"
+              required
+              placeholder="Nombre y apellido"
+              value={authForm.name}
+              onChange={(e) =>
+                setAuthForm({ ...authForm, name: e.target.value })
+              }
+              className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-white/20 backdrop-blur-md text-white placeholder:text-zinc-400"
+            />
+            <input
+              type="tel"
+              required
+              placeholder="Número de celular (ej. 04120000000)"
+              value={authForm.phone}
+              onChange={(e) =>
+                setAuthForm({ ...authForm, phone: e.target.value })
+              }
+              className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-white/20 backdrop-blur-md text-white placeholder:text-zinc-400"
+            />
+            <input
+              type="email"
+              required
+              placeholder="Correo electrónico (obligatorio)"
+              value={authForm.email}
+              onChange={(e) =>
+                setAuthForm({ ...authForm, email: e.target.value })
+              }
+              className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-amber-300/35 backdrop-blur-md text-white placeholder:text-zinc-400"
+            />
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleSendCode}
+                className="px-3.5 py-2.5 rounded-2xl font-semibold bg-white/10 hover:bg-white/20 border border-white/20"
+              >
+                {compact ? "Generar código" : "Enviar / Generar código"}
+              </button>
+              <input
+                type="text"
+                placeholder="Código de verificación"
+                value={codeInput}
+                onChange={(e) => setCodeInput(e.target.value)}
+                className="flex-1 min-w-[140px] px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/20"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleRegisterAndLogin}
+              className={`w-full py-3.5 rounded-2xl font-extrabold text-xs tracking-wide ${palette.primaryBtn}`}
+            >
+              Registrar y Continuar →
+            </button>
+          </div>
+        )}
+
+        {authNotice && <p className="text-amber-200">{authNotice}</p>}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -2332,7 +2627,7 @@ export default function App() {
 
                     <input
                       type="text"
-                      placeholder="Buscar por nombre, apellido, celular o correo..."
+                      placeholder="Buscar por cédula, nombre, apellido, celular o correo..."
                       value={clientSearch}
                       onChange={(e) => setClientSearch(e.target.value)}
                       className="w-full px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/15 backdrop-blur-md"
@@ -2341,19 +2636,24 @@ export default function App() {
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
+                        const cleanCed = normalizeCedula(newClientForm.cedula || "");
                         const cleanName = newClientForm.name.trim();
-                        if (!cleanName) return;
-                        const key = cleanName.toLowerCase();
+                        if (!cleanName && !cleanCed) return;
+                        const key = cleanCed || cleanName.toLowerCase();
                         const nextClients = upsertClientRecord(
                           state.clients || [],
                           {
-                            name: cleanName,
+                            cedula: cleanCed,
+                            name: cleanName || `Cliente ${cleanCed}`,
                             phone: newClientForm.phone.trim(),
                             email: newClientForm.email.trim(),
                           }
                         );
                         const saved = nextClients.find(
-                          (c) => c.name.toLowerCase() === key
+                          (c) =>
+                            (cleanCed &&
+                              normalizeCedula(c.cedula || "") === cleanCed) ||
+                            c.name.toLowerCase() === cleanName.toLowerCase()
                         );
 
                         setState((prev) => ({
@@ -2362,16 +2662,35 @@ export default function App() {
                           activityHistory: appendLog(
                             prev,
                             "Clientes",
-                            `Cliente registrado/actualizado: ${cleanName}`
+                            `Cliente registrado/actualizado: ${
+                              cleanName || cleanCed
+                            } (${cleanCed || "sin cédula"})`
                           ),
                         }));
 
                         if (saved) syncClientToCloud(saved);
                         setSelectedClientKey(key);
-                        setNewClientForm({ name: "", phone: "", email: "" });
+                        setNewClientForm({
+                          cedula: "",
+                          name: "",
+                          phone: "",
+                          email: "",
+                        });
                       }}
-                      className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1"
+                      className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1"
                     >
+                      <input
+                        type="text"
+                        placeholder="Cédula"
+                        value={newClientForm.cedula}
+                        onChange={(e) =>
+                          setNewClientForm({
+                            ...newClientForm,
+                            cedula: e.target.value,
+                          })
+                        }
+                        className="px-3 py-2.5 rounded-2xl bg-black/40 border border-white/15"
+                      />
                       <input
                         type="text"
                         placeholder="Nombre y apellido"
@@ -2410,7 +2729,7 @@ export default function App() {
                       />
                       <button
                         type="submit"
-                        className={`sm:col-span-3 py-2.5 rounded-full font-bold ${palette.primaryBtn}`}
+                        className={`sm:col-span-4 py-2.5 rounded-full font-bold ${palette.primaryBtn}`}
                       >
                         Agregar Cliente a la Base de Datos
                       </button>
@@ -2448,6 +2767,7 @@ export default function App() {
                               <div className="min-w-0">
                                 <p className="font-bold text-sm text-white truncate">
                                   {client.name}
+                                  {client.cedula ? ` • CI: ${client.cedula}` : ""}
                                 </p>
                                 <p className="text-zinc-300 truncate">
                                   {client.phone || "Sin celular"}
@@ -2481,6 +2801,9 @@ export default function App() {
                           </span>
                           <h3 className="text-base font-bold text-white">
                             {activeClientRecord.name}
+                            {activeClientRecord.cedula
+                              ? ` • Cédula ${activeClientRecord.cedula}`
+                              : ""}
                           </h3>
                           <p className="text-zinc-300">
                             {activeClientRecord.phone || "Sin celular"}
@@ -3836,15 +4159,15 @@ export default function App() {
           )
         ) : (
           <>
-            {/* PASO 1: ENTRADA CON CORREO OBLIGATORIO PARA VERIFICACIÓN */}
+            {/* PASO 1: ENTRADA CON CÉDULA PRIMERO Y REGISTRO SOLO SI ES NUEVA */}
             {navTab === "entrada" && (
               <section className={`${panelCard} p-6 max-w-md mx-auto space-y-5`}>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] uppercase tracking-[0.22em] text-amber-300 font-semibold">
-                    PASO 1 DE 2 • VERIFICACIÓN Y ACCESO
+                    PASO 1 DE 2 • ACCESO POR CÉDULA
                   </span>
                   <span className="text-[11px] px-3 py-1 rounded-full bg-white/10 border border-white/20 text-zinc-200">
-                    {activeSession ? `Sesión ${sessionClock}` : "Registro"}
+                    {activeSession ? `Sesión ${sessionClock}` : "Cédula"}
                   </span>
                 </div>
 
@@ -3858,73 +4181,19 @@ export default function App() {
                     </h2>
                   </div>
                   <p className="text-xs text-zinc-300 leading-relaxed">
-                    Ingresa tu nombre y apellido, celular y correo electrónico
-                    para recibir tu verificación y continuar a los servicios.
+                    Escribe tu cédula para entrar directo si ya estás registrado,
+                    o completa tu nombre, celular y correo si es tu primera vez.
                   </p>
                 </div>
 
                 <form
-                  onSubmit={handleVerifyLoginAndAdvance}
-                  className="space-y-3 text-xs"
+                  onSubmit={
+                    authForm.needsRegistration
+                      ? handleRegisterAndLogin
+                      : handleCheckCedulaOrLogin
+                  }
                 >
-                  <input
-                    type="text"
-                    required
-                    placeholder="Nombre y apellido"
-                    value={authForm.name}
-                    onChange={(e) =>
-                      setAuthForm({ ...authForm, name: e.target.value })
-                    }
-                    className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-white/20 backdrop-blur-md text-white placeholder:text-zinc-400"
-                  />
-                  <input
-                    type="tel"
-                    required
-                    placeholder="Número de celular (ej. 04120000000)"
-                    value={authForm.phone}
-                    onChange={(e) =>
-                      setAuthForm({ ...authForm, phone: e.target.value })
-                    }
-                    className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-white/20 backdrop-blur-md text-white placeholder:text-zinc-400"
-                  />
-                  <input
-                    type="email"
-                    required
-                    placeholder="Correo electrónico (obligatorio para verificación)"
-                    value={authForm.email}
-                    onChange={(e) =>
-                      setAuthForm({ ...authForm, email: e.target.value })
-                    }
-                    className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-amber-300/35 backdrop-blur-md text-white placeholder:text-zinc-400"
-                  />
-
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={handleSendCode}
-                      className="px-3.5 py-2.5 rounded-2xl font-semibold bg-white/10 hover:bg-white/20 border border-white/20"
-                    >
-                      Enviar / Generar código
-                    </button>
-                    <input
-                      type="text"
-                      placeholder="Código de verificación"
-                      value={codeInput}
-                      onChange={(e) => setCodeInput(e.target.value)}
-                      className="flex-1 min-w-[140px] px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/20"
-                    />
-                  </div>
-
-                  {authNotice && (
-                    <p className="text-amber-200">{authNotice}</p>
-                  )}
-
-                  <button
-                    type="submit"
-                    className={`w-full py-3.5 rounded-2xl font-extrabold text-xs tracking-wide ${palette.primaryBtn}`}
-                  >
-                    Registrar y Continuar →
-                  </button>
+                  {renderClientAuthFields(false)}
                 </form>
               </section>
             )}
@@ -3948,7 +4217,11 @@ export default function App() {
                         </span>
                         <p className="text-xs text-zinc-200 font-semibold">
                           {activeSession
-                            ? `${activeSession.name} • ${activeSession.email} (${sessionClock})`
+                            ? `${activeSession.name}${
+                                activeSession.cedula
+                                  ? ` • CI ${activeSession.cedula}`
+                                  : ""
+                              } • ${activeSession.email} (${sessionClock})`
                             : "Cliente"}
                         </p>
                       </div>
@@ -4726,6 +4999,9 @@ export default function App() {
                     <div className={`${subCard} p-4`}>
                       <p className="font-bold text-sm">{activeSession.name}</p>
                       <p className="text-zinc-300">
+                        {activeSession.cedula
+                          ? `Cédula: ${activeSession.cedula} • `
+                          : ""}
                         Celular: {activeSession.phone}
                         {activeSession.email ? ` • ${activeSession.email}` : ""}
                       </p>
@@ -4733,9 +5009,12 @@ export default function App() {
                     <button
                       onClick={() => {
                         setAuthForm({
-                          name: activeSession.name,
-                          phone: activeSession.phone,
-                          email: activeSession.email,
+                          cedula: activeSession.cedula || "",
+                          name: activeSession.name || "",
+                          phone: activeSession.phone || "",
+                          email: activeSession.email || "",
+                          needsRegistration: false,
+                          foundExisting: Boolean(activeSession.cedula),
                         });
                         setState((prev) => ({ ...prev, clientSession: null }));
                       }}
@@ -4746,64 +5025,13 @@ export default function App() {
                   </div>
                 ) : (
                   <form
-                    onSubmit={handleVerifyLoginAndAdvance}
-                    className="space-y-3 text-xs"
+                    onSubmit={
+                      authForm.needsRegistration
+                        ? handleRegisterAndLogin
+                        : handleCheckCedulaOrLogin
+                    }
                   >
-                    <input
-                      type="text"
-                      required
-                      placeholder="Nombre y apellido"
-                      value={authForm.name}
-                      onChange={(e) =>
-                        setAuthForm({ ...authForm, name: e.target.value })
-                      }
-                      className="w-full px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/15"
-                    />
-                    <input
-                      type="tel"
-                      required
-                      placeholder="Número de celular (ej. 04120000000)"
-                      value={authForm.phone}
-                      onChange={(e) =>
-                        setAuthForm({ ...authForm, phone: e.target.value })
-                      }
-                      className="w-full px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/15"
-                    />
-                    <input
-                      type="email"
-                      required
-                      placeholder="Correo electrónico (obligatorio)"
-                      value={authForm.email}
-                      onChange={(e) =>
-                        setAuthForm({ ...authForm, email: e.target.value })
-                      }
-                      className="w-full px-3.5 py-2.5 rounded-2xl bg-black/40 border border-amber-300/35"
-                    />
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={handleSendCode}
-                        className="px-4 py-2.5 rounded-full font-semibold bg-white/12 border border-white/20"
-                      >
-                        Generar código
-                      </button>
-                      <input
-                        type="text"
-                        placeholder="Código 6 dígitos"
-                        value={codeInput}
-                        onChange={(e) => setCodeInput(e.target.value)}
-                        className="flex-1 min-w-[140px] px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/15"
-                      />
-                      <button
-                        type="submit"
-                        className={`px-4 py-2.5 rounded-full font-bold ${palette.primaryBtn}`}
-                      >
-                        Registrar y Entrar
-                      </button>
-                    </div>
-                    {authNotice && (
-                      <p className="text-amber-200">{authNotice}</p>
-                    )}
+                    {renderClientAuthFields(true)}
                   </form>
                 )}
               </section>
