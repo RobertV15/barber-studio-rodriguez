@@ -121,6 +121,7 @@ const mapApptFromDb = (row) => ({
 const mapFiadoToDb = (f) => ({
   id: f.id,
   client_name: f.clientName || "",
+  cedula: normalizeCedula(f.cedula || ""),
   total_usd: Number(f.totalUSD ?? f.amountUSD ?? 0),
   remaining_usd: Number(f.remainingUSD ?? f.amountUSD ?? f.totalUSD ?? 0),
   note: f.note || "",
@@ -134,6 +135,7 @@ const mapFiadoToDb = (f) => ({
 const mapFiadoFromDb = (row) => ({
   id: row.id,
   clientName: row.client_name || "",
+  cedula: normalizeCedula(row.cedula || ""),
   totalUSD: Number(row.total_usd || 0),
   remainingUSD: Number(row.remaining_usd || 0),
   note: row.note || "",
@@ -401,6 +403,16 @@ const normalizePhoneDigits = (phone = "") => String(phone).replace(/\D/g, "");
 const isValidEmail = (email = "") =>
   /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email).trim());
 
+const appendLog = (prev, moduleName, actionText) => {
+  const entry = {
+    id: "log_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+    timestamp: new Date().toLocaleString("es-VE"),
+    module: moduleName,
+    action: actionText,
+  };
+  return [entry, ...(prev.activityHistory || [])];
+};
+
 const defaultState = {
   bcvRate: 50,
   bcvLastSync: "",
@@ -486,7 +498,7 @@ function buildHalfHourSlots(config, dateStr) {
   return slots;
 }
 
-function readImageFileAsDataUrl(file, maxWidth = 1100, quality = 0.78) {
+function readImageFileAsDataUrl(file, maxWidth = 900, quality = 0.72) {
   return new Promise((resolve, reject) => {
     if (!file) return reject(new Error("Sin archivo"));
     const reader = new FileReader();
@@ -619,16 +631,7 @@ export default function App() {
   const [cloudStatus, setCloudStatus] = useState(
     cloudEnabled ? "Nube lista" : "Solo local (sin Supabase)"
   );
-
-  const appendLog = (prev, moduleName, actionText) => {
-    const entry = {
-      id: "log_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-      timestamp: new Date().toLocaleString("es-VE"),
-      module: moduleName,
-      action: actionText,
-    };
-    return [entry, ...(prev.activityHistory || [])];
-  };
+  const expiredSessionRef = useRef(null);
 
   const syncConfigToCloud = useCallback(async (nextPaletteId, nextSnow) => {
     if (!cloudEnabled) return;
@@ -847,10 +850,11 @@ export default function App() {
   });
   const [fiadoForm, setFiadoForm] = useState({
     clientName: "",
+    cedula: "",
     amountUSD: "",
     note: "",
   });
-  const [selectedFiadoClient, setSelectedFiadoClient] = useState("");
+  const [selectedFiadoKey, setSelectedFiadoKey] = useState("");
   const [abonoAmount, setAbonoAmount] = useState("");
   const [abonoNote, setAbonoNote] = useState("");
   const [fiadosView, setFiadosView] = useState("pendientes");
@@ -868,7 +872,13 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {}
+    } catch {
+      setCloudStatus(
+        cloudEnabled
+          ? "Nube activa • Almacenamiento local lleno"
+          : "Almacenamiento local lleno"
+      );
+    }
   }, [state]);
 
   useEffect(() => {
@@ -913,19 +923,7 @@ export default function App() {
         let nextState = prev;
 
         if (prev.clientSession && current >= prev.clientSession.expiresAt) {
-          setAuthForm({
-            cedula: prev.clientSession.cedula || "",
-            name: prev.clientSession.name || "",
-            phone: prev.clientSession.phone || "",
-            email: prev.clientSession.email || "",
-            needsRegistration: false,
-            foundExisting: Boolean(prev.clientSession.cedula),
-          });
-          setCodeInput("");
-          setGeneratedCode("");
-          setAuthNotice(
-            "Tu sesión de 15 minutos expiró. Ingresa de nuevo con tu cédula."
-          );
+          expiredSessionRef.current = prev.clientSession;
           nextState = {
             ...nextState,
             clientSession: null,
@@ -961,6 +959,27 @@ export default function App() {
 
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (state.clientSession) return;
+    if (!expiredSessionRef.current) return;
+
+    const expired = expiredSessionRef.current;
+    expiredSessionRef.current = null;
+    setAuthForm({
+      cedula: expired.cedula || "",
+      name: expired.name || "",
+      phone: expired.phone || "",
+      email: expired.email || "",
+      needsRegistration: false,
+      foundExisting: Boolean(expired.cedula),
+    });
+    setCodeInput("");
+    setGeneratedCode("");
+    setAuthNotice(
+      "Tu sesión de 15 minutos expiró. Ingresa de nuevo con tu cédula."
+    );
+  }, [state.clientSession]);
 
   const triggerExplosion = (x, y) => {
     const key = "exp_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
@@ -1107,7 +1126,7 @@ export default function App() {
       const name = String(c.name || "").trim();
       const cedula = normalizeCedula(c.cedula || "");
       if (!name && !cedula) continue;
-      const key = cedula || name.toLowerCase();
+      const key = cedula || `name:${name.toLowerCase()}`;
       const prev = byKey.get(key) || {
         id: c.id,
         key,
@@ -1137,7 +1156,7 @@ export default function App() {
       const name = String(apt.clientName || "").trim();
       const cedula = normalizeCedula(apt.cedula || "");
       if (!name && !cedula) continue;
-      const key = cedula || name.toLowerCase();
+      const key = cedula || `name:${name.toLowerCase()}`;
       const existing = byKey.get(key);
       if (!existing) {
         byKey.set(key, {
@@ -1246,7 +1265,7 @@ export default function App() {
 
   const handleUpdateServicePhoto = async (serviceId, file) => {
     if (!(mode === "admin" && adminUnlocked) || !file) return;
-    const dataUrl = await readImageFileAsDataUrl(file, 900, 0.8);
+    const dataUrl = await readImageFileAsDataUrl(file, 750, 0.72);
     setState((prev) => {
       const updated = prev.services.map((s) =>
         s.id === serviceId ? { ...s, img: dataUrl } : s
@@ -1266,7 +1285,7 @@ export default function App() {
 
   const handleUpdateFeaturedCutPhoto = async (cutId, file) => {
     if (!(mode === "admin" && adminUnlocked) || !file) return;
-    const dataUrl = await readImageFileAsDataUrl(file, 900, 0.82);
+    const dataUrl = await readImageFileAsDataUrl(file, 750, 0.72);
     setState((prev) => ({
       ...prev,
       featuredCuts: (prev.featuredCuts || INITIAL_FEATURED_CUTS).map((fc) =>
@@ -1336,6 +1355,48 @@ export default function App() {
       },
     ];
   };
+
+  const resolveFiadoIdentity = useCallback(
+    (rawCedula, rawName) => {
+      const cleanName = String(rawName || "").trim();
+      const explicitCed = normalizeCedula(rawCedula || "");
+      let cedula = explicitCed;
+      let resolvedName = cleanName;
+
+      if (!cedula && cleanName) {
+        const clientMatch = (state.clients || []).find(
+          (c) =>
+            String(c.name || "").trim().toLowerCase() ===
+            cleanName.toLowerCase()
+        );
+        if (clientMatch?.cedula) {
+          cedula = normalizeCedula(clientMatch.cedula);
+        }
+        if (clientMatch?.name) {
+          resolvedName = clientMatch.name;
+        }
+      }
+
+      if (!cedula && cleanName) {
+        const apptMatch = (state.appointments || []).find(
+          (a) =>
+            String(a.clientName || "").trim().toLowerCase() ===
+              cleanName.toLowerCase() && a.cedula
+        );
+        if (apptMatch?.cedula) {
+          cedula = normalizeCedula(apptMatch.cedula);
+        }
+      }
+
+      const key = cedula || `name:${(resolvedName || "cliente").toLowerCase()}`;
+      return {
+        key,
+        cedula,
+        displayName: resolvedName || `Cliente ${cedula}`,
+      };
+    },
+    [state.clients, state.appointments]
+  );
 
   const findClientByCedula = useCallback(
     async (rawCedula) => {
@@ -1566,13 +1627,23 @@ export default function App() {
     );
   }, [state.appointments, selectedDateStr]);
 
-  const completedUSD = useMemo(
+  const confirmedUSD = useMemo(
     () =>
       state.appointments
-        .filter((a) => a.status === "completada" || a.status === "por_confirmar")
+        .filter((a) => a.status === "completada")
         .reduce((sum, a) => sum + Number(a.priceUSD || 0), 0),
     [state.appointments]
   );
+
+  const pendingConfirmUSD = useMemo(
+    () =>
+      state.appointments
+        .filter((a) => a.status === "por_confirmar")
+        .reduce((sum, a) => sum + Number(a.priceUSD || 0), 0),
+    [state.appointments]
+  );
+
+  const completedUSD = confirmedUSD;
 
   const pendingConfirmCount = useMemo(
     () =>
@@ -1581,7 +1652,7 @@ export default function App() {
   );
 
   const commRate = Number(state.commissionRatePercent ?? 1);
-  const commissionDueUSD = completedUSD * (commRate / 100);
+  const commissionDueUSD = confirmedUSD * (commRate / 100);
   const todayKey = getDayKey(now);
   const isTodayCommissionSettled =
     commissionDueUSD <= 0.0001 || Boolean(state.settledCommissionDays?.[todayKey]);
@@ -1840,6 +1911,7 @@ export default function App() {
       createdFiado = {
         id: "f_" + Date.now(),
         clientName: target.clientName,
+        cedula: normalizeCedula(target.cedula || ""),
         totalUSD: amt,
         remainingUSD: amt,
         note: `Cita fiada: ${target.serviceName} (${target.date})`,
@@ -1878,39 +1950,51 @@ export default function App() {
   const fiadoClientsSummary = useMemo(() => {
     const map = new Map();
     for (const f of state.fiados || []) {
-      const key = (f.clientName || "Cliente").trim();
+      const identity = resolveFiadoIdentity(f.cedula, f.clientName);
       const total = Number(f.totalUSD ?? f.amountUSD ?? 0);
       const rem = f.paid
         ? 0
         : Number(f.remainingUSD ?? f.amountUSD ?? total);
-      const current = map.get(key) || {
-        clientName: key,
+      const current = map.get(identity.key) || {
+        key: identity.key,
+        cedula: identity.cedula,
+        clientName: identity.displayName,
         totalUSD: 0,
         remainingUSD: 0,
         records: [],
       };
+      if (identity.cedula && !current.cedula) {
+        current.cedula = identity.cedula;
+      }
+      if (identity.displayName && current.clientName.startsWith("Cliente ")) {
+        current.clientName = identity.displayName;
+      }
       current.totalUSD += total;
       current.remainingUSD += rem;
       current.records.push(f);
-      map.set(key, current);
+      map.set(identity.key, current);
     }
-    return Array.from(map.values());
-  }, [state.fiados]);
+    return Array.from(map.values()).sort((a, b) =>
+      a.clientName.localeCompare(b.clientName, "es", { sensitivity: "base" })
+    );
+  }, [state.fiados, resolveFiadoIdentity]);
 
   const activeFiadoProfile = useMemo(() => {
-    if (!selectedFiadoClient) return null;
+    if (!selectedFiadoKey) return null;
     return (
-      fiadoClientsSummary.find((c) => c.clientName === selectedFiadoClient) ||
-      null
+      fiadoClientsSummary.find((c) => c.key === selectedFiadoKey) || null
     );
-  }, [fiadoClientsSummary, selectedFiadoClient]);
+  }, [fiadoClientsSummary, selectedFiadoKey]);
 
-  const applyAbonoToClient = (
-    clientName,
+  const applyAbonoToClientKey = (
+    clientKey,
     amountToPay,
     noteText,
     fullPay = false
   ) => {
+    const profile = fiadoClientsSummary.find((c) => c.key === clientKey);
+    if (!profile) return;
+
     let remainingBudget = fullPay ? Infinity : Number(amountToPay || 0);
     if (!fullPay && (isNaN(remainingBudget) || remainingBudget <= 0)) {
       return;
@@ -1919,7 +2003,8 @@ export default function App() {
     let appliedTotal = 0;
     const changedFiados = [];
     const updatedFiados = (state.fiados || []).map((f) => {
-      if ((f.clientName || "").trim() !== clientName) return f;
+      const fIdentity = resolveFiadoIdentity(f.cedula, f.clientName);
+      if (fIdentity.key !== clientKey) return f;
       const currentRem = f.paid
         ? 0
         : Number(f.remainingUSD ?? f.amountUSD ?? 0);
@@ -1943,6 +2028,7 @@ export default function App() {
 
       const nextRecord = {
         ...f,
+        cedula: fIdentity.cedula || normalizeCedula(f.cedula || ""),
         remainingUSD: nextRem,
         paid: isNowPaid,
         status: isNowPaid ? "pagado" : "abonado",
@@ -1961,7 +2047,7 @@ export default function App() {
       activityHistory: appendLog(
         prev,
         "Fiados",
-        `${fullPay ? "Pago completo" : "Abono"} de $${appliedTotal.toFixed(2)} registrado para ${clientName}`
+        `${fullPay ? "Pago completo" : "Abono"} de $${appliedTotal.toFixed(2)} registrado para ${profile.clientName}${profile.cedula ? ` (CI ${profile.cedula})` : ""}`
       ),
     }));
 
@@ -2725,11 +2811,14 @@ export default function App() {
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className={`${panelCard} p-4`}>
-                      <p className="text-zinc-300">Generado</p>
+                      <p className="text-zinc-300">Confirmado</p>
                       <p className="text-base font-bold text-white mt-1">
-                        ${completedUSD.toFixed(2)}
+                        ${confirmedUSD.toFixed(2)}
                       </p>
-                      <p className="text-zinc-400">Bs. {toBs(completedUSD)}</p>
+                      <p className="text-zinc-400">
+                        Bs. {toBs(confirmedUSD)} • Por confirmar: $
+                        {pendingConfirmUSD.toFixed(2)}
+                      </p>
                     </div>
                     <div className={`${panelCard} p-4`}>
                       <p className="text-zinc-300">Fiados Pendientes</p>
@@ -2876,7 +2965,7 @@ export default function App() {
                         const cleanCed = normalizeCedula(newClientForm.cedula || "");
                         const cleanName = newClientForm.name.trim();
                         if (!cleanName && !cleanCed) return;
-                        const key = cleanCed || cleanName.toLowerCase();
+                        const key = cleanCed || `name:${cleanName.toLowerCase()}`;
                         const nextClients = upsertClientRecord(
                           state.clients || [],
                           {
@@ -3123,7 +3212,9 @@ export default function App() {
                       {state.appointments.length} cita(s) registradas
                     </span>
                     <span className="font-semibold text-white">
-                      ${completedUSD.toFixed(2)} · Bs {toBs(completedUSD)}
+                      Confirmado: ${completedUSD.toFixed(2)} · Bs{" "}
+                      {toBs(completedUSD)} • Por confirmar: $
+                      {pendingConfirmUSD.toFixed(2)}
                     </span>
                   </div>
 
@@ -3385,13 +3476,22 @@ export default function App() {
                     )}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className={`${panelCard} p-4`}>
-                      <p className="text-zinc-300">Generado</p>
+                      <p className="text-zinc-300">Confirmado</p>
                       <p className="text-base font-bold">
-                        ${completedUSD.toFixed(2)}
+                        ${confirmedUSD.toFixed(2)}
                       </p>
-                      <p className="text-zinc-400">Bs. {toBs(completedUSD)}</p>
+                      <p className="text-zinc-400">Bs. {toBs(confirmedUSD)}</p>
+                    </div>
+                    <div className={`${panelCard} p-4`}>
+                      <p className="text-zinc-300">Por confirmar</p>
+                      <p className="text-base font-bold text-amber-200">
+                        ${pendingConfirmUSD.toFixed(2)}
+                      </p>
+                      <p className="text-zinc-400">
+                        Bs. {toBs(pendingConfirmUSD)}
+                      </p>
                     </div>
                     <div className={`${panelCard} p-4`}>
                       <p className="text-zinc-300">Fiados Pendientes</p>
@@ -3442,9 +3542,14 @@ export default function App() {
                           if (!fiadoForm.clientName.trim() || isNaN(amt) || amt <= 0)
                             return;
                           const name = fiadoForm.clientName.trim();
+                          const identity = resolveFiadoIdentity(
+                            fiadoForm.cedula,
+                            name
+                          );
                           const created = {
                             id: "f_" + Date.now(),
                             clientName: name,
+                            cedula: identity.cedula,
                             totalUSD: amt,
                             remainingUSD: amt,
                             note: fiadoForm.note.trim() || "Fiado registrado",
@@ -3467,14 +3572,19 @@ export default function App() {
                             activityHistory: appendLog(
                               prev,
                               "Fiados",
-                              `Fiado creado para ${name} por $${amt.toFixed(2)}`
+                              `Fiado creado para ${name}${identity.cedula ? ` (CI ${identity.cedula})` : ""} por $${amt.toFixed(2)}`
                             ),
                           }));
                           syncFiadoToCloud(created);
-                          setSelectedFiadoClient(name);
-                          setFiadoForm({ clientName: "", amountUSD: "", note: "" });
+                          setSelectedFiadoKey(identity.key);
+                          setFiadoForm({
+                            clientName: "",
+                            cedula: "",
+                            amountUSD: "",
+                            note: "",
+                          });
                         }}
-                        className={`${panelCard} p-4 grid grid-cols-1 sm:grid-cols-3 gap-2`}
+                        className={`${panelCard} p-4 grid grid-cols-1 sm:grid-cols-4 gap-2`}
                       >
                         <input
                           type="text"
@@ -3484,6 +3594,18 @@ export default function App() {
                             setFiadoForm({
                               ...fiadoForm,
                               clientName: e.target.value,
+                            })
+                          }
+                          className="px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/15"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Cédula (opcional)"
+                          value={fiadoForm.cedula}
+                          onChange={(e) =>
+                            setFiadoForm({
+                              ...fiadoForm,
+                              cedula: e.target.value,
                             })
                           }
                           className="px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/15"
@@ -3512,7 +3634,7 @@ export default function App() {
                         />
                         <button
                           type="submit"
-                          className={`sm:col-span-3 py-3 rounded-full font-bold ${palette.primaryBtn}`}
+                          className={`sm:col-span-4 py-3 rounded-full font-bold ${palette.primaryBtn}`}
                         >
                           Agregar Fiado a Cliente
                         </button>
@@ -3525,8 +3647,7 @@ export default function App() {
                           </div>
                         ) : (
                           fiadoClientsSummary.map((c) => {
-                            const isSelected =
-                              selectedFiadoClient === c.clientName;
+                            const isSelected = selectedFiadoKey === c.key;
                             const paidAmount = Math.max(
                               0,
                               c.totalUSD - c.remainingUSD
@@ -3541,11 +3662,9 @@ export default function App() {
 
                             return (
                               <button
-                                key={c.clientName}
+                                key={c.key}
                                 type="button"
-                                onClick={() =>
-                                  setSelectedFiadoClient(c.clientName)
-                                }
+                                onClick={() => setSelectedFiadoKey(c.key)}
                                 className={`w-full text-left p-4 rounded-3xl border space-y-2.5 transition ${
                                   isSelected
                                     ? "bg-white/15 border-amber-300/75 backdrop-blur-xl"
@@ -3572,6 +3691,7 @@ export default function App() {
                                     <div>
                                       <p className="font-bold text-sm text-white">
                                         {c.clientName}
+                                        {c.cedula ? ` • CI: ${c.cedula}` : ""}
                                       </p>
                                       <p className="text-zinc-300">
                                         Total: ${c.totalUSD.toFixed(2)} •{" "}
@@ -3622,6 +3742,9 @@ export default function App() {
                               </span>
                               <h3 className="text-base font-bold">
                                 {activeFiadoProfile.clientName}
+                                {activeFiadoProfile.cedula
+                                  ? ` • CI: ${activeFiadoProfile.cedula}`
+                                  : ""}
                               </h3>
                             </div>
                             <div className="text-right">
@@ -3660,8 +3783,8 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    applyAbonoToClient(
-                                      activeFiadoProfile.clientName,
+                                    applyAbonoToClientKey(
+                                      activeFiadoProfile.key,
                                       parseFloat(abonoAmount),
                                       abonoNote,
                                       false
@@ -3674,8 +3797,8 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    applyAbonoToClient(
-                                      activeFiadoProfile.clientName,
+                                    applyAbonoToClientKey(
+                                      activeFiadoProfile.key,
                                       activeFiadoProfile.remainingUSD,
                                       abonoNote || "Pago completo",
                                       true
@@ -3734,7 +3857,8 @@ export default function App() {
                           >
                             <div>
                               <p className="font-bold text-white">
-                                {f.clientName} — $
+                                {f.clientName}
+                                {f.cedula ? ` • CI: ${f.cedula}` : ""} — $
                                 {Number(f.totalUSD ?? f.amountUSD).toFixed(2)}
                               </p>
                               <p className="text-zinc-300">
@@ -3886,7 +4010,11 @@ export default function App() {
                           onChange={async (e) => {
                             const file = e.target.files?.[0];
                             if (!file) return;
-                            const dataUrl = await readImageFileAsDataUrl(file);
+                            const dataUrl = await readImageFileAsDataUrl(
+                              file,
+                              750,
+                              0.72
+                            );
                             setCutForm((prev) => ({ ...prev, img: dataUrl }));
                           }}
                         />
@@ -3993,7 +4121,11 @@ export default function App() {
                           onChange={async (e) => {
                             const file = e.target.files?.[0];
                             if (!file) return;
-                            const dataUrl = await readImageFileAsDataUrl(file);
+                            const dataUrl = await readImageFileAsDataUrl(
+                              file,
+                              750,
+                              0.72
+                            );
                             setNewProduct((prev) => ({ ...prev, img: dataUrl }));
                           }}
                         />
@@ -4230,8 +4362,8 @@ export default function App() {
                               if (!file) return;
                               const dataUrl = await readImageFileAsDataUrl(
                                 file,
-                                400,
-                                0.85
+                                360,
+                                0.78
                               );
                               setState((prev) => ({
                                 ...prev,
@@ -4286,8 +4418,8 @@ export default function App() {
                           if (!file) return;
                           const dataUrl = await readImageFileAsDataUrl(
                             file,
-                            1400,
-                            0.78
+                            1100,
+                            0.72
                           );
                           setState((prev) => ({
                             ...prev,
@@ -4682,8 +4814,9 @@ export default function App() {
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     {state.services.slice(0, 4).map((srv) => (
-                      <div
+                      <button
                         key={srv.id}
+                        type="button"
                         onClick={() => {
                           setBooking((prev) => ({
                             ...prev,
@@ -4692,9 +4825,9 @@ export default function App() {
                           setBookingStep(2);
                           setNavTab("citas");
                         }}
-                        className="rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_10px_24px_rgba(0,0,0,0.45)] overflow-hidden flex flex-col justify-between cursor-pointer hover:border-amber-300/65 transition"
+                        className="text-left rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_10px_24px_rgba(0,0,0,0.45)] overflow-hidden flex flex-col justify-between cursor-pointer hover:border-amber-300/65 transition"
                       >
-                        <div className="p-2.5 space-y-1 border-b border-white/15 bg-white/[0.04]">
+                        <div className="p-2.5 space-y-1 border-b border-white/15 bg-white/[0.04] w-full">
                           <p className="text-xs font-bold text-white line-clamp-2">
                             {srv.name}
                           </p>
@@ -4705,7 +4838,7 @@ export default function App() {
                           </p>
                         </div>
 
-                        <div className="p-2">
+                        <div className="p-2 w-full">
                           <div className="aspect-[3/4] w-full rounded-xl overflow-hidden border border-white/15 bg-black/35 flex items-center justify-center">
                             {srv.img ? (
                               <img
@@ -4720,7 +4853,7 @@ export default function App() {
                             )}
                           </div>
                         </div>
-                      </div>
+                      </button>
                     ))}
                   </div>
 
@@ -4736,8 +4869,9 @@ export default function App() {
                       </div>
                       <div className="flex gap-2.5 overflow-x-auto pb-2">
                         {state.services.slice(4).map((srv) => (
-                          <div
+                          <button
                             key={srv.id}
+                            type="button"
                             onClick={() => {
                               setBooking((prev) => ({
                                 ...prev,
@@ -4746,9 +4880,9 @@ export default function App() {
                               setBookingStep(2);
                               setNavTab("citas");
                             }}
-                            className="w-44 shrink-0 rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl overflow-hidden flex flex-col justify-between cursor-pointer hover:border-amber-300/65 transition"
+                            className="w-44 shrink-0 text-left rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl overflow-hidden flex flex-col justify-between cursor-pointer hover:border-amber-300/65 transition"
                           >
-                            <div className="p-2.5 border-b border-white/15">
+                            <div className="p-2.5 border-b border-white/15 w-full">
                               <p className="text-xs font-bold text-white line-clamp-2">
                                 {srv.name}
                               </p>
@@ -4758,7 +4892,7 @@ export default function App() {
                                 ${srv.priceUSD} • Bs. {toBs(srv.priceUSD)}
                               </p>
                             </div>
-                            <div className="p-2">
+                            <div className="p-2 w-full">
                               <div className="aspect-[4/3] w-full rounded-xl overflow-hidden border border-white/15 bg-black/35 flex items-center justify-center">
                                 {srv.img ? (
                                   <img
@@ -4773,7 +4907,7 @@ export default function App() {
                                 )}
                               </div>
                             </div>
-                          </div>
+                          </button>
                         ))}
                       </div>
                     </div>
@@ -4796,8 +4930,9 @@ export default function App() {
 
                   <div className="flex gap-3 overflow-x-auto pb-2">
                     {featuredCutsList.map((fc) => (
-                      <div
+                      <button
                         key={fc.id}
+                        type="button"
                         onClick={() => {
                           setBooking((prev) => ({
                             ...prev,
@@ -4807,9 +4942,9 @@ export default function App() {
                           setBookingStep(1);
                           setNavTab("citas");
                         }}
-                        className="w-44 shrink-0 rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl overflow-hidden flex flex-col justify-between cursor-pointer hover:border-amber-300/65 transition"
+                        className="w-44 shrink-0 text-left rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl overflow-hidden flex flex-col justify-between cursor-pointer hover:border-amber-300/65 transition"
                       >
-                        <div className="p-2.5 border-b border-white/15">
+                        <div className="p-2.5 border-b border-white/15 w-full">
                           <p className="text-xs font-bold text-white truncate">
                             {fc.name}
                           </p>
@@ -4823,12 +4958,13 @@ export default function App() {
                             />
                           )}
                         </div>
-                      </div>
+                      </button>
                     ))}
 
                     {activeDailyCuts.map((cut) => (
-                      <div
+                      <button
                         key={cut.id}
+                        type="button"
                         onClick={() => {
                           setBooking((prev) => ({
                             ...prev,
@@ -4838,9 +4974,9 @@ export default function App() {
                           setBookingStep(1);
                           setNavTab("citas");
                         }}
-                        className="w-48 shrink-0 rounded-2xl border border-amber-300/40 bg-white/[0.08] backdrop-blur-2xl overflow-hidden cursor-pointer flex flex-col justify-between"
+                        className="w-48 shrink-0 text-left rounded-2xl border border-amber-300/40 bg-white/[0.08] backdrop-blur-2xl overflow-hidden cursor-pointer flex flex-col justify-between"
                       >
-                        <div className="p-2.5 border-b border-white/15">
+                        <div className="p-2.5 border-b border-white/15 w-full">
                           <span
                             className={`inline-block text-[10px] px-2 py-0.5 rounded-full border font-semibold ${palette.badgeSoft}`}
                           >
@@ -4855,7 +4991,7 @@ export default function App() {
                           alt={cut.title}
                           className="aspect-[3/4] w-full object-cover"
                         />
-                      </div>
+                      </button>
                     ))}
                   </div>
                 </section>
@@ -5460,8 +5596,8 @@ export default function App() {
                               if (!file) return;
                               const dataUrl = await readImageFileAsDataUrl(
                                 file,
-                                900,
-                                0.72
+                                750,
+                                0.68
                               );
                               setBooking((prev) => ({
                                 ...prev,
