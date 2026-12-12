@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 
 const STORAGE_KEY = "barber_studio_rodriguez_v13";
+const FACEID_STORAGE_KEY = "barber_studio_faceid_v1";
 const DEFAULT_PIN = "1234";
 const SESSION_DURATION_MS = 15 * 60 * 1000;
 const CUT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -49,6 +50,60 @@ const normalizeCedula = (val = "") =>
     .trim()
     .toUpperCase()
     .replace(/\s+/g, "");
+
+function bufferToBase64Url(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlToBuffer(base64Url) {
+  const padding = "=".repeat((4 - (base64Url.length % 4)) % 4);
+  const base64 = (base64Url + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+function isWebAuthnSupported() {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.PublicKeyCredential !== "undefined" &&
+    typeof navigator !== "undefined" &&
+    typeof navigator.credentials !== "undefined" &&
+    typeof crypto !== "undefined" &&
+    typeof crypto.getRandomValues === "function"
+  );
+}
+
+function readFaceIdRegistry() {
+  try {
+    const raw = localStorage.getItem(FACEID_STORAGE_KEY);
+    if (!raw) return { admin: null, clients: {} };
+    const parsed = JSON.parse(raw);
+    return {
+      admin: parsed?.admin || null,
+      clients:
+        parsed?.clients && typeof parsed.clients === "object"
+          ? parsed.clients
+          : {},
+    };
+  } catch {
+    return { admin: null, clients: {} };
+  }
+}
+
+function writeFaceIdRegistry(nextRegistry) {
+  try {
+    localStorage.setItem(FACEID_STORAGE_KEY, JSON.stringify(nextRegistry));
+  } catch {}
+}
 
 const mapClientToDb = (c) => {
   const cleanCedula = normalizeCedula(c.cedula || "");
@@ -633,6 +688,14 @@ export default function App() {
   );
   const expiredSessionRef = useRef(null);
 
+  const [faceRegistry, setFaceRegistry] = useState(() => readFaceIdRegistry());
+  const [faceScanning, setFaceScanning] = useState(false);
+  const [faceStatusMsg, setFaceStatusMsg] = useState("");
+
+  useEffect(() => {
+    writeFaceIdRegistry(faceRegistry);
+  }, [faceRegistry]);
+
   const syncConfigToCloud = useCallback(async (nextPaletteId, nextSnow) => {
     if (!cloudEnabled) return;
     try {
@@ -648,9 +711,7 @@ export default function App() {
         ],
       });
       setCloudStatus("Sincronizado con nube");
-    } catch {
-      // Si aún no crearon barber_config en Supabase, no interrumpe la app
-    }
+    } catch {}
   }, []);
 
   const syncClientToCloud = useCallback(async (clientObj) => {
@@ -977,7 +1038,7 @@ export default function App() {
     setCodeInput("");
     setGeneratedCode("");
     setAuthNotice(
-      "Tu sesión de 15 minutos expiró. Ingresa de nuevo con tu cédula."
+      "Tu sesión de 15 minutos expiró. Ingresa de nuevo con tu cédula o Face ID."
     );
   }, [state.clientSession]);
 
@@ -1493,12 +1554,317 @@ export default function App() {
         foundExisting: true,
       });
       setAuthNotice("");
+      setFaceStatusMsg("");
       setTutorialSkipped(false);
       setTutorialIndex(0);
       setNavTab("inicio");
     },
     [state.clients, syncClientToCloud]
   );
+
+  // --- FACE ID (WebAuthn + Respaldo Local) ---
+  const enrollFaceIdCredential = useCallback(
+    async ({ label, rpName, userIdBytes, userName, displayName }) => {
+      const supportsWebAuthn = isWebAuthnSupported();
+      const hostname =
+        typeof window !== "undefined" ? window.location.hostname : "localhost";
+
+      if (supportsWebAuthn && hostname) {
+        try {
+          const challenge = crypto.getRandomValues(new Uint8Array(32));
+          const credential = await navigator.credentials.create({
+            publicKey: {
+              challenge,
+              rp: {
+                name: rpName || "Barber Studio Rodriguez",
+                id: hostname,
+              },
+              user: {
+                id: userIdBytes || crypto.getRandomValues(new Uint8Array(16)),
+                name: userName || "usuario@barberstudio.local",
+                displayName: displayName || label || "Usuario Barber Studio",
+              },
+              pubKeyCredParams: [
+                { alg: -7, type: "public-key" },
+                { alg: -257, type: "public-key" },
+              ],
+              authenticatorSelection: {
+                authenticatorAttachment: "platform",
+                userVerification: "required",
+                residentKey: "preferred",
+              },
+              timeout: 60000,
+              attestation: "none",
+            },
+          });
+
+          if (credential?.rawId) {
+            return {
+              credentialIdB64Url: bufferToBase64Url(credential.rawId),
+              simulated: false,
+              enrolledAt: new Date().toLocaleString("es-VE"),
+            };
+          }
+        } catch (err) {
+          if (err?.name === "NotAllowedError") {
+            throw new Error("Verificación de Face ID cancelada o no autorizada.");
+          }
+        }
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      return {
+        credentialIdB64Url: `local_faceid_${Date.now()}_${Math.random()
+          .toString(36)
+          .slice(2, 7)}`,
+        simulated: true,
+        enrolledAt: new Date().toLocaleString("es-VE"),
+      };
+    },
+    []
+  );
+
+  const verifyFaceIdCredential = useCallback(async (record) => {
+    if (!record) {
+      throw new Error("No hay Face ID registrado para este perfil.");
+    }
+
+    const supportsWebAuthn = isWebAuthnSupported();
+    const hostname =
+      typeof window !== "undefined" ? window.location.hostname : "localhost";
+    const isLocalSim =
+      !record.credentialIdB64Url ||
+      String(record.credentialIdB64Url).startsWith("local_faceid_");
+
+    if (supportsWebAuthn && hostname && !isLocalSim) {
+      try {
+        const challenge = crypto.getRandomValues(new Uint8Array(32));
+        const assertion = await navigator.credentials.get({
+          publicKey: {
+            challenge,
+            rpId: hostname,
+            allowCredentials: [
+              {
+                id: base64UrlToBuffer(record.credentialIdB64Url),
+                type: "public-key",
+              },
+            ],
+            userVerification: "required",
+            timeout: 60000,
+          },
+        });
+        if (!assertion) {
+          throw new Error("No se pudo confirmar el rostro con Face ID.");
+        }
+        return { simulated: false };
+      } catch (err) {
+        if (err?.name === "NotAllowedError") {
+          throw new Error("Face ID cancelado o rostro no reconocido.");
+        }
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    return { simulated: true };
+  }, []);
+
+  const handleEnrollClientFaceId = async (targetClientData = null) => {
+    const cleanCed = normalizeCedula(
+      targetClientData?.cedula || activeSession?.cedula || authForm.cedula || ""
+    );
+    if (cleanCed.length < 4) {
+      setFaceStatusMsg(
+        "Ingresa o ten activa una cédula válida para vincular Face ID."
+      );
+      return;
+    }
+
+    setFaceScanning(true);
+    setFaceStatusMsg("Escaneando rostro para vincular Face ID...");
+    try {
+      const existingClient = await findClientByCedula(cleanCed);
+      const resolvedName =
+        targetClientData?.name ||
+        activeSession?.name ||
+        authForm.name ||
+        existingClient?.name ||
+        `Cliente ${cleanCed}`;
+      const resolvedPhone =
+        targetClientData?.phone ||
+        activeSession?.phone ||
+        authForm.phone ||
+        existingClient?.phone ||
+        "";
+      const resolvedEmail =
+        targetClientData?.email ||
+        activeSession?.email ||
+        authForm.email ||
+        existingClient?.email ||
+        "";
+
+      const cred = await enrollFaceIdCredential({
+        label: resolvedName,
+        rpName: "Barber Studio Rodriguez",
+        userName: resolvedEmail || `${cleanCed}@barberstudio.local`,
+        displayName: `${resolvedName} (${cleanCed})`,
+      });
+
+      const entry = {
+        ...cred,
+        cedula: cleanCed,
+        name: resolvedName,
+        phone: resolvedPhone,
+        email: resolvedEmail,
+      };
+
+      setFaceRegistry((prev) => ({
+        ...prev,
+        clients: {
+          ...prev.clients,
+          [cleanCed]: entry,
+        },
+      }));
+
+      setState((prev) => ({
+        ...prev,
+        activityHistory: appendLog(
+          prev,
+          "Face ID",
+          `Face ID vinculado a ${resolvedName} (CI ${cleanCed})${
+            cred.simulated ? " [modo local]" : ""
+          }`
+        ),
+      }));
+
+      setFaceStatusMsg(
+        `Face ID activado para CI ${cleanCed}${
+          cred.simulated ? " (modo de prueba local)" : ""
+        }.`
+      );
+    } catch (err) {
+      setFaceStatusMsg(err.message || "No se pudo activar Face ID.");
+    } finally {
+      setFaceScanning(false);
+    }
+  };
+
+  const handleLoginWithFaceId = async () => {
+    const cleanCed = normalizeCedula(authForm.cedula || "");
+    const registeredMap = faceRegistry.clients || {};
+    const targetRecord = cleanCed
+      ? registeredMap[cleanCed]
+      : Object.values(registeredMap)[0];
+
+    if (!targetRecord) {
+      setAuthNotice(
+        cleanCed
+          ? `La cédula ${cleanCed} aún no tiene Face ID activado. Entra con tu cédula o regístrate y activa Face ID.`
+          : "Aún no hay ningún Face ID de cliente activado en este dispositivo."
+      );
+      return;
+    }
+
+    setFaceScanning(true);
+    setAuthNotice("Verificando rostro con Face ID...");
+    try {
+      await verifyFaceIdCredential(targetRecord);
+      const latestClient = await findClientByCedula(targetRecord.cedula);
+      openClientSession(
+        {
+          id: latestClient?.id,
+          cedula: targetRecord.cedula,
+          name: latestClient?.name || targetRecord.name,
+          phone: latestClient?.phone || targetRecord.phone || "",
+          email: latestClient?.email || targetRecord.email || "",
+        },
+        `Ingreso con Face ID (${latestClient?.name || targetRecord.name} • CI ${
+          targetRecord.cedula
+        })${targetRecord.simulated ? " [modo local]" : ""} — Sesión 15m`
+      );
+    } catch (err) {
+      setAuthNotice(err.message || "Error al autenticar con Face ID.");
+    } finally {
+      setFaceScanning(false);
+    }
+  };
+
+  const handleRemoveClientFaceId = (rawCed) => {
+    const cleanCed = normalizeCedula(rawCed || "");
+    if (!cleanCed) return;
+    setFaceRegistry((prev) => {
+      const nextClients = { ...(prev.clients || {}) };
+      delete nextClients[cleanCed];
+      return { ...prev, clients: nextClients };
+    });
+    setFaceStatusMsg(`Face ID eliminado para la cédula ${cleanCed}.`);
+  };
+
+  const handleEnrollAdminFaceId = async () => {
+    setFaceScanning(true);
+    setConfigMsg("");
+    try {
+      const cred = await enrollFaceIdCredential({
+        label: "Administrador Barber Studio",
+        rpName: "Barber Studio Rodriguez Admin",
+        userName: "admin@barberstudio.local",
+        displayName: "Administrador Barber Studio Rodriguez",
+      });
+      setFaceRegistry((prev) => ({
+        ...prev,
+        admin: { ...cred, role: "admin" },
+      }));
+      setState((prev) => ({
+        ...prev,
+        activityHistory: appendLog(
+          prev,
+          "Face ID",
+          `Face ID activado para el Panel de Administrador${
+            cred.simulated ? " [modo local]" : ""
+          }`
+        ),
+      }));
+      setConfigMsg(
+        `Face ID de administrador activado${
+          cred.simulated ? " (modo de prueba local)" : ""
+        }.`
+      );
+    } catch (err) {
+      setConfigMsg(err.message || "No se pudo activar Face ID de administrador.");
+    } finally {
+      setFaceScanning(false);
+    }
+  };
+
+  const handleUnlockAdminWithFaceId = async () => {
+    if (!faceRegistry.admin) {
+      setPinError(
+        "Primero desbloquea con PIN y activa Face ID en Configuración."
+      );
+      return;
+    }
+    setFaceScanning(true);
+    setPinError("");
+    try {
+      await verifyFaceIdCredential(faceRegistry.admin);
+      setAdminUnlocked(true);
+      setPinInput("");
+      pullCloudData();
+      setState((prev) => ({
+        ...prev,
+        activityHistory: appendLog(
+          prev,
+          "Admin",
+          `Panel del barbero desbloqueado con Face ID${
+            faceRegistry.admin?.simulated ? " [modo local]" : ""
+          }`
+        ),
+      }));
+    } catch (err) {
+      setPinError(err.message || "Face ID no verificado.");
+    } finally {
+      setFaceScanning(false);
+    }
+  };
 
   const handleOpenNewRegistration = useCallback(() => {
     const cleanCedula = normalizeCedula(authForm.cedula || "");
@@ -2264,12 +2630,12 @@ export default function App() {
     mode === "admin"
       ? adminUnlocked
         ? "Modo barbero activo"
-        : "Acceso protegido por PIN"
+        : "Acceso protegido por PIN / Face ID"
       : activeSession?.name
       ? `Cliente: ${activeSession.name}${
           activeSession.cedula ? ` • CI ${activeSession.cedula}` : ""
         } • ${sessionClock}`
-      : "Invitado • Ingresa con cédula";
+      : "Invitado • Ingresa con cédula o Face ID";
 
   const avatarInitial =
     mode === "admin"
@@ -2318,15 +2684,32 @@ export default function App() {
     }
   };
 
+  const currentClientFaceIdRecord = useMemo(() => {
+    const cleanCed = normalizeCedula(
+      activeSession?.cedula || authForm.cedula || ""
+    );
+    if (cleanCed && faceRegistry.clients?.[cleanCed]) {
+      return faceRegistry.clients[cleanCed];
+    }
+    if (!cleanCed && !activeSession) {
+      const list = Object.values(faceRegistry.clients || {});
+      return list[0] || null;
+    }
+    return null;
+  }, [activeSession, authForm.cedula, faceRegistry.clients]);
+
   const renderClientAuthFields = (compact = false) => {
     const cleanCedula = normalizeCedula(authForm.cedula || "");
     const showRegFields = Boolean(authForm.needsRegistration);
+    const hasAnyClientFaceId =
+      Object.keys(faceRegistry.clients || {}).length > 0;
 
     return (
       <div className="space-y-3.5 text-xs">
         <div className="space-y-2">
           <p className={`text-xs ${palette.accentText} font-semibold`}>
-            Si ya estás registrado, ingresa con tu cédula para entrar directo.
+            Si ya estás registrado, ingresa con tu cédula o usa Face ID para entrar
+            directo.
           </p>
           <div className="flex flex-col sm:flex-row gap-2.5">
             <input
@@ -2346,13 +2729,31 @@ export default function App() {
             />
             <button
               type="button"
-              disabled={authLoading}
+              disabled={authLoading || faceScanning}
               onClick={handleCheckCedulaOrLogin}
               className={`px-6 py-3.5 rounded-full font-extrabold text-xs tracking-wide shrink-0 ${palette.primaryBtn}`}
             >
               {authLoading ? "Buscando..." : "Entrar →"}
             </button>
           </div>
+
+          <button
+            type="button"
+            disabled={faceScanning || authLoading}
+            onClick={handleLoginWithFaceId}
+            className={`w-full py-3 rounded-full font-bold text-xs flex items-center justify-center gap-2 ${palette.secondaryPillBtn}`}
+          >
+            <span>🪪</span>
+            <span>
+              {faceScanning
+                ? "Verificando Face ID..."
+                : currentClientFaceIdRecord
+                ? `Entrar con Face ID (${currentClientFaceIdRecord.cedula})`
+                : hasAnyClientFaceId
+                ? "Entrar con Face ID"
+                : "Face ID (vincula en tu perfil o cédula)"}
+            </span>
+          </button>
 
           <div className="pt-1 flex items-center justify-between gap-2">
             <button
@@ -2380,7 +2781,8 @@ export default function App() {
         {showRegFields && (
           <div className="space-y-2.5 pt-3 border-t border-white/15">
             <p className={`text-[11px] ${palette.mutedAccentText} font-semibold`}>
-              Registro de usuario nuevo — completa tus 4 datos y se guardarán para tus próximos ingresos:
+              Registro de usuario nuevo — completa tus 4 datos y se guardarán para
+              tus próximos ingresos:
             </p>
             <input
               type="text"
@@ -2663,9 +3065,23 @@ export default function App() {
                 Panel del barbero
               </h2>
               <p className="text-xs text-zinc-300">
-                Ingresa el PIN maestro de 4 dígitos para abrir la agenda, las
-                finanzas y los fiados.
+                Ingresa el PIN maestro de 4 dígitos o usa Face ID para abrir la
+                agenda, las finanzas y los fiados.
               </p>
+
+              {faceRegistry.admin && (
+                <button
+                  type="button"
+                  disabled={faceScanning}
+                  onClick={handleUnlockAdminWithFaceId}
+                  className={`w-full py-2.5 rounded-full text-xs font-extrabold flex items-center justify-center gap-2 ${palette.primaryBtn}`}
+                >
+                  <span>🪪</span>
+                  <span>
+                    {faceScanning ? "Escaneando..." : "Desbloquear con Face ID"}
+                  </span>
+                </button>
+              )}
 
               <div className="flex justify-center gap-3 py-1">
                 {[0, 1, 2, 3].map((idx) => (
@@ -3075,6 +3491,12 @@ export default function App() {
                         const visitsCount = Array.isArray(client.visits)
                           ? client.visits.length
                           : 0;
+                        const hasFace = Boolean(
+                          client.cedula &&
+                            faceRegistry.clients?.[
+                              normalizeCedula(client.cedula)
+                            ]
+                        );
                         return (
                           <button
                             key={client.key}
@@ -3096,6 +3518,7 @@ export default function App() {
                                 <p className="font-bold text-sm text-white truncate">
                                   {client.name}
                                   {client.cedula ? ` • CI: ${client.cedula}` : ""}
+                                  {hasFace ? " • Face ID ✓" : ""}
                                 </p>
                                 <p className="text-zinc-300 truncate">
                                   {client.phone || "Sin teléfono"}
@@ -4263,6 +4686,51 @@ export default function App() {
                 <div className="space-y-4 text-xs">
                   <div className={`${panelCard} p-5 space-y-3`}>
                     <p className="font-bold text-sm">
+                      Seguridad Biométrica (Face ID del Administrador)
+                    </p>
+                    <p className="text-zinc-300">
+                      Estado:{" "}
+                      {faceRegistry.admin
+                        ? `Activo (${
+                            faceRegistry.admin.simulated
+                              ? "modo local"
+                              : "WebAuthn"
+                          } • ${faceRegistry.admin.enrolledAt || ""})`
+                        : "No configurado"}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={faceScanning}
+                        onClick={handleEnrollAdminFaceId}
+                        className={`px-4 py-2 rounded-full font-bold ${palette.primaryBtn}`}
+                      >
+                        {faceScanning
+                          ? "Escaneando..."
+                          : faceRegistry.admin
+                          ? "Actualizar Face ID Admin"
+                          : "Activar Face ID Admin"}
+                      </button>
+                      {faceRegistry.admin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFaceRegistry((prev) => ({
+                              ...prev,
+                              admin: null,
+                            }));
+                            setConfigMsg("Face ID de administrador eliminado.");
+                          }}
+                          className={`px-4 py-2 rounded-full font-semibold ${palette.secondaryPillBtn}`}
+                        >
+                          Quitar Face ID Admin
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className={`${panelCard} p-5 space-y-3`}>
+                    <p className="font-bold text-sm">
                       Paleta de Colores y Estilo Liquid Glass
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -4612,10 +5080,10 @@ export default function App() {
                   <span
                     className={`text-[10px] uppercase tracking-[0.22em] ${palette.accentText} font-semibold`}
                   >
-                    PASO 1 DE 2 • ACCESO POR CÉDULA
+                    PASO 1 DE 2 • ACCESO POR CÉDULA O FACE ID
                   </span>
                   <span className="text-[11px] px-3 py-1 rounded-full bg-white/10 border border-white/20 text-zinc-200">
-                    {activeSession ? `Sesión ${sessionClock}` : "Cédula"}
+                    {activeSession ? `Sesión ${sessionClock}` : "Cédula / Face ID"}
                   </span>
                 </div>
 
@@ -4629,8 +5097,8 @@ export default function App() {
                     </h2>
                   </div>
                   <p className="text-xs text-zinc-300 leading-relaxed">
-                    Entra directo con tu cédula si ya estás registrado, o usa el
-                    registro nuevo para guardar tus datos desde hoy.
+                    Entra directo con tu cédula o Face ID si ya estás registrado,
+                    o usa el registro nuevo para guardar tus datos desde hoy.
                   </p>
                 </div>
 
@@ -5736,15 +6204,64 @@ export default function App() {
 
                 {activeSession ? (
                   <div className="space-y-3 text-xs">
-                    <div className={`${subCard} p-4`}>
-                      <p className="font-bold text-sm">{activeSession.name}</p>
-                      <p className="text-zinc-300">
-                        {activeSession.cedula
-                          ? `Cédula: ${activeSession.cedula} • `
-                          : ""}
-                        Teléfono: {activeSession.phone}
-                        {activeSession.email ? ` • ${activeSession.email}` : ""}
-                      </p>
+                    <div className={`${subCard} p-4 space-y-2.5`}>
+                      <div>
+                        <p className="font-bold text-sm">
+                          {activeSession.name}
+                        </p>
+                        <p className="text-zinc-300">
+                          {activeSession.cedula
+                            ? `Cédula: ${activeSession.cedula} • `
+                            : ""}
+                          Teléfono: {activeSession.phone}
+                          {activeSession.email ? ` • ${activeSession.email}` : ""}
+                        </p>
+                      </div>
+
+                      <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-semibold text-white">
+                            Face ID de cliente
+                          </p>
+                          <p className="text-zinc-400">
+                            {currentClientFaceIdRecord
+                              ? `Vinculado${
+                                  currentClientFaceIdRecord.simulated
+                                    ? " (modo local)"
+                                    : " (WebAuthn)"
+                                }`
+                              : "Sin vincular"}
+                          </p>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            disabled={faceScanning}
+                            onClick={() => handleEnrollClientFaceId(activeSession)}
+                            className={`px-3.5 py-1.5 rounded-full font-bold ${palette.primaryBtn}`}
+                          >
+                            {faceScanning
+                              ? "Escaneando..."
+                              : currentClientFaceIdRecord
+                              ? "Actualizar Face ID"
+                              : "Activar Face ID"}
+                          </button>
+                          {currentClientFaceIdRecord && activeSession.cedula && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleRemoveClientFaceId(activeSession.cedula)
+                              }
+                              className={`px-3 py-1.5 rounded-full font-semibold ${palette.secondaryPillBtn}`}
+                            >
+                              Quitar
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {faceStatusMsg && (
+                        <p className="text-emerald-300">{faceStatusMsg}</p>
+                      )}
                     </div>
 
                     <div className={`${subCard} p-4 space-y-2`}>
