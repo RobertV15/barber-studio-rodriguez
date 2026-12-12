@@ -253,6 +253,22 @@ const DEFAULT_BG =
   "https://images.unsplash.com/photo-1585747860715-2ba37e788b70?auto=format&fit=crop&w=1400&q=80";
 
 const COLOR_PALETTES = {
+  navidad: {
+    id: "navidad",
+    label: "Navidad Liquid Glass (Rojo, Verde & Dorado)",
+    bgBase: "#070D0A",
+    borderClass: "border-emerald-300/25",
+    accentText: "text-amber-300",
+    mutedAccentText: "text-rose-300",
+    primaryBtn:
+      "bg-gradient-to-r from-rose-500/90 via-amber-300/95 to-emerald-400/90 text-zinc-950 border border-white/40 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8),0_10px_25px_rgba(225,29,72,0.28)] backdrop-blur-md",
+    secondaryPillBtn:
+      "bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 border border-white/20 backdrop-blur-xl",
+    activePill:
+      "bg-gradient-to-r from-rose-500/30 to-emerald-500/25 text-amber-200 border border-amber-300/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] backdrop-blur-md",
+    badgeSoft: "bg-emerald-500/15 text-emerald-200 border-emerald-300/30",
+    glowClass: "shadow-[0_18px_45px_rgba(6,78,59,0.35)]",
+  },
   fintech_oceano: {
     id: "fintech_oceano",
     label: "Océano Fintech (Estilo Krece • Color Propio)",
@@ -301,23 +317,38 @@ const COLOR_PALETTES = {
     badgeSoft: "bg-amber-300/15 text-amber-300 border-amber-300/35",
     glowClass: "shadow-[0_16px_40px_rgba(120,53,15,0.25)]",
   },
-  navidad: {
-    id: "navidad",
-    label: "Navidad Liquid Glass (Rojo, Verde & Dorado)",
-    bgBase: "#070D0A",
-    borderClass: "border-emerald-300/25",
-    accentText: "text-amber-300",
-    mutedAccentText: "text-rose-300",
-    primaryBtn:
-      "bg-gradient-to-r from-rose-500/90 via-amber-300/95 to-emerald-400/90 text-zinc-950 border border-white/40 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8),0_10px_25px_rgba(225,29,72,0.28)] backdrop-blur-md",
-    secondaryPillBtn:
-      "bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 border border-white/20 backdrop-blur-xl",
-    activePill:
-      "bg-gradient-to-r from-rose-500/30 to-emerald-500/25 text-amber-200 border border-amber-300/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] backdrop-blur-md",
-    badgeSoft: "bg-emerald-500/15 text-emerald-200 border-emerald-300/30",
-    glowClass: "shadow-[0_18px_45px_rgba(6,78,59,0.35)]",
-  },
 };
+
+const HOME_CARDS = [
+  {
+    id: "citas",
+    title: "Citas",
+    subtitle: "Agenda tu turno",
+    icon: "📅",
+    targetTab: "citas",
+  },
+  {
+    id: "servicio",
+    title: "Servicio",
+    subtitle: "Cortes y combos",
+    icon: "✂️",
+    targetTab: "servicios_promo",
+  },
+  {
+    id: "cortes",
+    title: "Cortes",
+    subtitle: "Estilos y fades",
+    icon: "💈",
+    targetTab: "servicios_promo",
+  },
+  {
+    id: "productos",
+    title: "Productos",
+    subtitle: "Ceras y aceites",
+    icon: "🧴",
+    targetTab: "productos",
+  },
+];
 
 const SNOWFLAKES = [
   { id: 0, left: "6%", size: "16px", duration: "9.5s", delay: "0s", drift: "14px" },
@@ -355,7 +386,7 @@ const TOUR_STEPS = [
     id: "tour_barra",
     icon: "🧭",
     title: "Navegación rápida",
-    desc: "Usa la barra inferior para ir a Servicios, Citas, Productos o tu Perfil en cualquier momento.",
+    desc: "Usa la barra inferior para ir a Inicio, Servicios, Citas, Productos o tu Perfil en cualquier momento.",
   },
 ];
 
@@ -375,7 +406,7 @@ const defaultState = {
   bcvLastSync: "",
   bgImage: DEFAULT_BG,
   companyLogo: "",
-  paletteId: "fintech_oceano",
+  paletteId: "navidad",
   snowEnabled: true,
   adminPin: DEFAULT_PIN,
   commissionRatePercent: 1,
@@ -564,6 +595,7 @@ export default function App() {
       return {
         ...defaultState,
         ...parsed,
+        paletteId: parsed.paletteId || "navidad",
         services:
           Array.isArray(parsed.services) && parsed.services.length > 0
             ? parsed.services
@@ -597,6 +629,26 @@ export default function App() {
     };
     return [entry, ...(prev.activityHistory || [])];
   };
+
+  const syncConfigToCloud = useCallback(async (nextPaletteId, nextSnow) => {
+    if (!cloudEnabled) return;
+    try {
+      await sbRequest("barber_config", {
+        method: "POST",
+        body: [
+          {
+            id: "main",
+            palette_id: nextPaletteId || "navidad",
+            snow_enabled: Boolean(nextSnow),
+            updated_at: new Date().toISOString(),
+          },
+        ],
+      });
+      setCloudStatus("Sincronizado con nube");
+    } catch {
+      // Si aún no crearon barber_config en Supabase, no interrumpe la app
+    }
+  }, []);
 
   const syncClientToCloud = useCallback(async (clientObj) => {
     if (!cloudEnabled || (!clientObj?.name && !clientObj?.cedula)) return;
@@ -645,8 +697,26 @@ export default function App() {
         sbRequest("barber_appointments?select=*"),
         sbRequest("barber_fiados?select=*"),
       ]);
+
+      let remotePalette = null;
+      let remoteSnow = null;
+      try {
+        const cfgRows = await sbRequest("barber_config?id=eq.main&select=*");
+        if (Array.isArray(cfgRows) && cfgRows[0]) {
+          if (cfgRows[0].palette_id && COLOR_PALETTES[cfgRows[0].palette_id]) {
+            remotePalette = cfgRows[0].palette_id;
+          }
+          if (typeof cfgRows[0].snow_enabled === "boolean") {
+            remoteSnow = cfgRows[0].snow_enabled;
+          }
+        }
+      } catch {}
+
       setState((prev) => ({
         ...prev,
+        paletteId: remotePalette || prev.paletteId || "navidad",
+        snowEnabled:
+          typeof remoteSnow === "boolean" ? remoteSnow : prev.snowEnabled,
         clients: Array.isArray(dbClients)
           ? dbClients.map(mapClientFromDb)
           : prev.clients,
@@ -995,7 +1065,7 @@ export default function App() {
     });
   };
 
-  const palette = COLOR_PALETTES[state.paletteId] || COLOR_PALETTES.fintech_oceano;
+  const palette = COLOR_PALETTES[state.paletteId] || COLOR_PALETTES.navidad;
   const isChristmas = palette.id === "navidad";
   const showSnow = isChristmas && Boolean(state.snowEnabled);
 
@@ -1364,7 +1434,7 @@ export default function App() {
       setAuthNotice("");
       setTutorialSkipped(false);
       setTutorialIndex(0);
-      setNavTab("servicios_promo");
+      setNavTab("inicio");
     },
     [state.clients, syncClientToCloud]
   );
@@ -1551,9 +1621,9 @@ export default function App() {
     e.preventDefault();
     if (!activeSession || !isValidEmail(activeSession.email)) {
       setBookingMsg(
-        "Regístrate o inicia sesión en Entrada / Perfil con tu cédula, nombre, teléfono y correo electrónico para continuar."
+        "Regístrate o inicia sesión en Perfil con tu cédula, nombre, teléfono y correo electrónico para continuar."
       );
-      setNavTab("entrada");
+      setNavTab("perfil");
       return;
     }
     if (!daySlots.includes(booking.time) || takenSlots.has(booking.time)) {
@@ -2148,6 +2218,20 @@ export default function App() {
   const featuredCutsList = state.featuredCuts || INITIAL_FEATURED_CUTS;
   const currentTourStep = TOUR_STEPS[tutorialIndex] || TOUR_STEPS[0];
 
+  const handleHomeCardClick = (card) => {
+    if (card.id === "citas") {
+      setBookingStep(1);
+      setNavTab("citas");
+    } else if (card.id === "servicio") {
+      setBookingStep(1);
+      setNavTab("servicios_promo");
+    } else if (card.id === "cortes") {
+      setNavTab("servicios_promo");
+    } else if (card.id === "productos") {
+      setNavTab("productos");
+    }
+  };
+
   const renderClientAuthFields = (compact = false) => {
     const cleanCedula = normalizeCedula(authForm.cedula || "");
     const showRegFields = Boolean(authForm.needsRegistration);
@@ -2286,6 +2370,8 @@ export default function App() {
       </div>
     );
   };
+
+  const welcomeName = (activeSession?.name || authForm.name || "").trim();
 
   return (
     <div
@@ -2478,7 +2564,7 @@ export default function App() {
         )}
       </header>
 
-      <main className="relative z-20 max-w-3xl mx-auto px-4 pt-6 space-y-6">
+      <main className="relative z-20 max-w-3xl mx-auto px-4 pt-5 space-y-5">
         {mode === "admin" ? (
           !adminUnlocked ? (
             <section
@@ -2501,7 +2587,7 @@ export default function App() {
                     key={idx}
                     className={`h-3 w-3 rounded-full border ${
                       pinInput.length > idx
-                        ? "bg-sky-300 border-sky-300"
+                        ? `${palette.badgeSoft} bg-amber-300 border-amber-300`
                         : "border-white/35 bg-transparent"
                     }`}
                   />
@@ -2686,7 +2772,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setAdminTab("clientes")}
-                        className={`${subCard} p-3 text-left hover:border-sky-300/60`}
+                        className={`${subCard} p-3 text-left hover:border-amber-300/60`}
                       >
                         <p className="font-bold text-white">
                           Clientes ({sortedClientsAZ.length})
@@ -2696,7 +2782,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setAdminTab("agenda")}
-                        className={`${subCard} p-3 text-left hover:border-sky-300/60`}
+                        className={`${subCard} p-3 text-left hover:border-amber-300/60`}
                       >
                         <p className="font-bold text-white">
                           Agenda ({state.appointments.length})
@@ -2706,7 +2792,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setAdminTab("fiados")}
-                        className={`${subCard} p-3 text-left hover:border-sky-300/60`}
+                        className={`${subCard} p-3 text-left hover:border-amber-300/60`}
                       >
                         <p className="font-bold text-white">Fiados</p>
                         <p className="text-zinc-400">Abonos y saldos</p>
@@ -2714,7 +2800,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setAdminTab("catalogo")}
-                        className={`${subCard} p-3 text-left hover:border-sky-300/60`}
+                        className={`${subCard} p-3 text-left hover:border-amber-300/60`}
                       >
                         <p className="font-bold text-white">Catálogo</p>
                         <p className="text-zinc-400">Precios y galería</p>
@@ -2907,7 +2993,7 @@ export default function App() {
                             onClick={() => setSelectedClientKey(client.key)}
                             className={`w-full text-left p-4 rounded-2xl border flex items-center justify-between gap-3 transition ${
                               isSelected
-                                ? "bg-white/15 border-sky-300/75 backdrop-blur-xl"
+                                ? "bg-white/15 border-amber-300/75 backdrop-blur-xl"
                                 : `${subCard} hover:border-white/30`
                             }`}
                           >
@@ -3462,7 +3548,7 @@ export default function App() {
                                 }
                                 className={`w-full text-left p-4 rounded-3xl border space-y-2.5 transition ${
                                   isSelected
-                                    ? "bg-white/15 border-sky-300/75 backdrop-blur-xl"
+                                    ? "bg-white/15 border-amber-300/75 backdrop-blur-xl"
                                     : `${subCard} hover:border-white/30`
                                 }`}
                               >
@@ -3514,7 +3600,7 @@ export default function App() {
                                   </div>
                                   <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
                                     <div
-                                      className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all"
+                                      className="h-full rounded-full bg-gradient-to-r from-rose-400 via-amber-300 to-emerald-400 transition-all"
                                       style={{ width: `${progressPct}%` }}
                                     />
                                   </div>
@@ -3532,7 +3618,7 @@ export default function App() {
                               <span
                                 className={`text-[10px] uppercase tracking-wider ${palette.accentText}`}
                               >
-                                DETALLE DE CUENTA • ESTILO FINTECH[cite: 1]
+                                DETALLE DE CUENTA
                               </span>
                               <h3 className="text-base font-bold">
                                 {activeFiadoProfile.clientName}
@@ -3686,7 +3772,7 @@ export default function App() {
                                 onChange={(e) =>
                                   handleUpdateServicePrice(srv.id, e.target.value)
                                 }
-                                className="w-16 px-2 py-1 rounded-lg bg-black/50 border border-white/20 text-right font-bold text-sky-300"
+                                className={`w-16 px-2 py-1 rounded-lg bg-black/50 border border-white/20 text-right font-bold ${palette.accentText}`}
                               />
                             </div>
                           </div>
@@ -4064,6 +4150,7 @@ export default function App() {
                                   `Paleta cambiada y guardada: ${pal.label}`
                                 ),
                               }));
+                              syncConfigToCloud(pal.id, state.snowEnabled);
                               setConfigMsg(`Paleta "${pal.label}" guardada.`);
                             }}
                             className={`p-3 rounded-2xl border text-left font-semibold transition ${
@@ -4084,19 +4171,21 @@ export default function App() {
                       </span>
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          const nextSnow = !state.snowEnabled;
                           setState((prev) => ({
                             ...prev,
-                            snowEnabled: !prev.snowEnabled,
+                            snowEnabled: nextSnow,
                             activityHistory: appendLog(
                               prev,
                               "Configuración",
                               `Nieve navideña ${
-                                !prev.snowEnabled ? "activada" : "pausada"
+                                nextSnow ? "activada" : "pausada"
                               }`
                             ),
-                          }))
-                        }
+                          }));
+                          syncConfigToCloud(state.paletteId, nextSnow);
+                        }}
                         className={`px-3.5 py-1.5 rounded-full font-bold ${
                           state.snowEnabled
                             ? "bg-emerald-400 text-zinc-950"
@@ -4425,6 +4514,48 @@ export default function App() {
               </section>
             )}
 
+            {navTab === "inicio" && (
+              <div className="space-y-4">
+                <section className={`${panelCard} p-5 space-y-1.5`}>
+                  <span
+                    className={`text-[10px] uppercase tracking-[0.22em] ${palette.accentText} font-bold`}
+                  >
+                    INICIO • BARBER STUDIO RODRIGUEZ {isChristmas ? "🎄" : ""}
+                  </span>
+                  <h2 className="text-2xl sm:text-3xl font-serif font-normal text-white leading-snug">
+                    Bienvenido a Barber Studio Rodriguez
+                    {welcomeName ? `, ${welcomeName}` : ""}
+                  </h2>
+                  <p className="text-xs text-zinc-300">
+                    Toca cualquiera de las 4 secciones principales para ir directo.
+                  </p>
+                </section>
+
+                <section className="grid grid-cols-2 gap-3">
+                  {HOME_CARDS.map((card) => (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => handleHomeCardClick(card)}
+                      className={`${panelCard} min-h-[152px] sm:min-h-[180px] p-4 flex flex-col items-center justify-center text-center gap-2.5 hover:border-amber-300/75 active:scale-[0.98] transition cursor-pointer`}
+                    >
+                      <span className="h-14 w-14 rounded-2xl bg-white/[0.1] border border-white/25 flex items-center justify-center text-3xl shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]">
+                        {card.icon}
+                      </span>
+                      <div className="space-y-0.5">
+                        <p className="text-base font-extrabold text-white tracking-wide">
+                          {card.title}
+                        </p>
+                        <p className={`text-[11px] font-medium ${palette.accentText}`}>
+                          {card.subtitle}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </section>
+              </div>
+            )}
+
             {navTab === "servicios_promo" && (
               <div className="space-y-5">
                 <section className={`${panelCard} p-4 space-y-3`}>
@@ -4432,10 +4563,10 @@ export default function App() {
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setNavTab("entrada")}
+                        onClick={() => setNavTab("inicio")}
                         className={`px-4 py-1.5 rounded-full text-xs font-semibold ${palette.secondaryPillBtn}`}
                       >
-                        ← Entrada
+                        ← Inicio
                       </button>
                       <div>
                         <span
@@ -4468,7 +4599,7 @@ export default function App() {
                   </div>
 
                   {!tutorialSkipped && (
-                    <div className="rounded-2xl border border-sky-300/35 bg-gradient-to-r from-sky-500/15 via-teal-400/10 to-emerald-500/15 backdrop-blur-xl p-4 space-y-2.5">
+                    <div className="rounded-2xl border border-amber-300/35 bg-gradient-to-r from-rose-500/15 via-amber-400/10 to-emerald-500/15 backdrop-blur-xl p-4 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <span
                           className={`text-[10px] uppercase tracking-[0.2em] ${palette.accentText} font-bold`}
@@ -4561,7 +4692,7 @@ export default function App() {
                           setBookingStep(2);
                           setNavTab("citas");
                         }}
-                        className="rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_10px_24px_rgba(0,0,0,0.45)] overflow-hidden flex flex-col justify-between cursor-pointer hover:border-sky-300/65 transition"
+                        className="rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_10px_24px_rgba(0,0,0,0.45)] overflow-hidden flex flex-col justify-between cursor-pointer hover:border-amber-300/65 transition"
                       >
                         <div className="p-2.5 space-y-1 border-b border-white/15 bg-white/[0.04]">
                           <p className="text-xs font-bold text-white line-clamp-2">
@@ -4615,7 +4746,7 @@ export default function App() {
                               setBookingStep(2);
                               setNavTab("citas");
                             }}
-                            className="w-44 shrink-0 rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl overflow-hidden flex flex-col justify-between cursor-pointer hover:border-sky-300/65 transition"
+                            className="w-44 shrink-0 rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl overflow-hidden flex flex-col justify-between cursor-pointer hover:border-amber-300/65 transition"
                           >
                             <div className="p-2.5 border-b border-white/15">
                               <p className="text-xs font-bold text-white line-clamp-2">
@@ -4676,7 +4807,7 @@ export default function App() {
                           setBookingStep(1);
                           setNavTab("citas");
                         }}
-                        className="w-44 shrink-0 rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl overflow-hidden flex flex-col justify-between cursor-pointer hover:border-sky-300/65 transition"
+                        className="w-44 shrink-0 rounded-2xl border border-white/25 bg-white/[0.07] backdrop-blur-2xl overflow-hidden flex flex-col justify-between cursor-pointer hover:border-amber-300/65 transition"
                       >
                         <div className="p-2.5 border-b border-white/15">
                           <p className="text-xs font-bold text-white truncate">
@@ -4707,7 +4838,7 @@ export default function App() {
                           setBookingStep(1);
                           setNavTab("citas");
                         }}
-                        className="w-48 shrink-0 rounded-2xl border border-sky-300/40 bg-white/[0.08] backdrop-blur-2xl overflow-hidden cursor-pointer flex flex-col justify-between"
+                        className="w-48 shrink-0 rounded-2xl border border-amber-300/40 bg-white/[0.08] backdrop-blur-2xl overflow-hidden cursor-pointer flex flex-col justify-between"
                       >
                         <div className="p-2.5 border-b border-white/15">
                           <span
@@ -4859,7 +4990,7 @@ export default function App() {
                             }
                             className={`w-full text-left p-4 rounded-3xl border flex items-center justify-between transition ${
                               active
-                                ? "bg-white/15 border-sky-300/75 backdrop-blur-2xl"
+                                ? "bg-white/15 border-amber-300/75 backdrop-blur-2xl"
                                 : `${panelCard} hover:border-white/30`
                             }`}
                           >
@@ -5024,12 +5155,12 @@ export default function App() {
                     <section className={`${panelCard} p-5 space-y-4`}>
                       <div className="space-y-1">
                         <h3 className="text-xl font-bold text-white">
-                          ¿Cómo deseas pagar?[cite: 2]
+                          ¿Cómo deseas pagar?
                         </h3>
                         <p className="text-zinc-300">
                           Selecciona tu método de pago para{" "}
                           <b>{selectedServiceObj?.name}</b> ({selectedDateStr} •{" "}
-                          {booking.time}).[cite: 2]
+                          {booking.time}).
                         </p>
                       </div>
 
@@ -5046,7 +5177,7 @@ export default function App() {
                           }}
                           className={`w-full p-4 rounded-3xl border text-left flex items-center justify-between gap-3 transition ${
                             selectedPayMethod === "Pago Móvil"
-                              ? "bg-white/15 border-sky-300/70"
+                              ? "bg-white/15 border-amber-300/70"
                               : `${subCard} hover:border-white/30`
                           }`}
                         >
@@ -5080,7 +5211,7 @@ export default function App() {
                           }}
                           className={`w-full p-4 rounded-3xl border text-left flex items-center justify-between gap-3 transition ${
                             selectedPayMethod === "Transferencia"
-                              ? "bg-white/15 border-sky-300/70"
+                              ? "bg-white/15 border-amber-300/70"
                               : `${subCard} hover:border-white/30`
                           }`}
                         >
@@ -5167,7 +5298,7 @@ export default function App() {
 
                       <div className="space-y-2">
                         <p className="font-bold text-white">
-                          ¿A qué cuenta quieres pagar?[cite: 3]
+                          ¿A qué cuenta quieres pagar?
                         </p>
                         <div className="grid grid-cols-2 gap-2.5">
                           {paymentAccounts.map((acc, idx) => {
@@ -5179,7 +5310,7 @@ export default function App() {
                                 onClick={() => setSelectedAccountIdx(idx)}
                                 className={`p-3.5 rounded-2xl border text-left transition ${
                                   active
-                                    ? "bg-sky-400/15 border-sky-300/75"
+                                    ? "bg-amber-400/15 border-amber-300/75"
                                     : `${subCard} hover:border-white/25`
                                 }`}
                               >
@@ -5582,17 +5713,15 @@ export default function App() {
                 <SantaHat className="w-7 h-5 -top-7 -left-1 -rotate-12 z-20 pointer-events-none absolute" />
               )}
               <button
-                onClick={() => setNavTab("entrada")}
+                onClick={() => setNavTab("inicio")}
                 className={`-mt-5 py-2.5 px-3.5 rounded-full flex flex-col items-center justify-center font-extrabold shadow-xl transition ${
-                  navTab === "entrada"
+                  navTab === "inicio"
                     ? `${palette.primaryBtn} scale-105`
                     : "bg-white/95 text-zinc-950 hover:scale-105"
                 }`}
               >
-                <span className="text-base leading-none">
-                  {isChristmas ? "🎄" : "⚡"}
-                </span>
-                <span className="text-[10px] mt-0.5">Paso 1</span>
+                <span className="text-base leading-none">🏠</span>
+                <span className="text-[10px] mt-0.5">Inicio</span>
               </button>
             </div>
 
