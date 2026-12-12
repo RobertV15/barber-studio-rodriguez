@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 
 const STORAGE_KEY = "barber_studio_rodriguez_v13";
-const FACEID_STORAGE_KEY = "barber_studio_faceid_v1";
+const ADMIN_FACEID_KEY = "barber_studio_admin_faceid_v1";
 const DEFAULT_PIN = "1234";
 const SESSION_DURATION_MS = 15 * 60 * 1000;
 const CUT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -82,26 +82,23 @@ function isWebAuthnSupported() {
   );
 }
 
-function readFaceIdRegistry() {
+function readAdminFaceId() {
   try {
-    const raw = localStorage.getItem(FACEID_STORAGE_KEY);
-    if (!raw) return { admin: null, clients: {} };
-    const parsed = JSON.parse(raw);
-    return {
-      admin: parsed?.admin || null,
-      clients:
-        parsed?.clients && typeof parsed.clients === "object"
-          ? parsed.clients
-          : {},
-    };
+    const raw = localStorage.getItem(ADMIN_FACEID_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
   } catch {
-    return { admin: null, clients: {} };
+    return null;
   }
 }
 
-function writeFaceIdRegistry(nextRegistry) {
+function writeAdminFaceId(record) {
   try {
-    localStorage.setItem(FACEID_STORAGE_KEY, JSON.stringify(nextRegistry));
+    if (record) {
+      localStorage.setItem(ADMIN_FACEID_KEY, JSON.stringify(record));
+    } else {
+      localStorage.removeItem(ADMIN_FACEID_KEY);
+    }
   } catch {}
 }
 
@@ -688,13 +685,13 @@ export default function App() {
   );
   const expiredSessionRef = useRef(null);
 
-  const [faceRegistry, setFaceRegistry] = useState(() => readFaceIdRegistry());
-  const [faceScanning, setFaceScanning] = useState(false);
-  const [faceStatusMsg, setFaceStatusMsg] = useState("");
+  // Face ID exclusivo del botón/modo Administrador
+  const [adminFaceId, setAdminFaceId] = useState(() => readAdminFaceId());
+  const [adminFaceScanning, setAdminFaceScanning] = useState(false);
 
   useEffect(() => {
-    writeFaceIdRegistry(faceRegistry);
-  }, [faceRegistry]);
+    writeAdminFaceId(adminFaceId);
+  }, [adminFaceId]);
 
   const syncConfigToCloud = useCallback(async (nextPaletteId, nextSnow) => {
     if (!cloudEnabled) return;
@@ -1038,7 +1035,7 @@ export default function App() {
     setCodeInput("");
     setGeneratedCode("");
     setAuthNotice(
-      "Tu sesión de 15 minutos expiró. Ingresa de nuevo con tu cédula o Face ID."
+      "Tu sesión de 15 minutos expiró. Ingresa de nuevo con tu cédula o regístrate."
     );
   }, [state.clientSession]);
 
@@ -1554,7 +1551,6 @@ export default function App() {
         foundExisting: true,
       });
       setAuthNotice("");
-      setFaceStatusMsg("");
       setTutorialSkipped(false);
       setTutorialIndex(0);
       setNavTab("inicio");
@@ -1562,9 +1558,11 @@ export default function App() {
     [state.clients, syncClientToCloud]
   );
 
-  // --- FACE ID (WebAuthn + Respaldo Local) ---
-  const enrollFaceIdCredential = useCallback(
-    async ({ label, rpName, userIdBytes, userName, displayName }) => {
+  // --- FACE ID EXCLUSIVO DEL BOTÓN / MODO ADMINISTRADOR ---
+  const handleEnrollAdminFaceId = async () => {
+    setAdminFaceScanning(true);
+    setConfigMsg("");
+    try {
       const supportsWebAuthn = isWebAuthnSupported();
       const hostname =
         typeof window !== "undefined" ? window.location.hostname : "localhost";
@@ -1576,13 +1574,13 @@ export default function App() {
             publicKey: {
               challenge,
               rp: {
-                name: rpName || "Barber Studio Rodriguez",
+                name: "Barber Studio Rodriguez Admin",
                 id: hostname,
               },
               user: {
-                id: userIdBytes || crypto.getRandomValues(new Uint8Array(16)),
-                name: userName || "usuario@barberstudio.local",
-                displayName: displayName || label || "Usuario Barber Studio",
+                id: crypto.getRandomValues(new Uint8Array(16)),
+                name: "admin@barberstudio.local",
+                displayName: "Administrador Barber Studio Rodriguez",
               },
               pubKeyCredParams: [
                 { alg: -7, type: "public-key" },
@@ -1599,253 +1597,101 @@ export default function App() {
           });
 
           if (credential?.rawId) {
-            return {
+            const nextRec = {
               credentialIdB64Url: bufferToBase64Url(credential.rawId),
               simulated: false,
               enrolledAt: new Date().toLocaleString("es-VE"),
             };
+            setAdminFaceId(nextRec);
+            setState((prev) => ({
+              ...prev,
+              activityHistory: appendLog(
+                prev,
+                "Admin Face ID",
+                "Face ID de administrador activado con biometría del dispositivo"
+              ),
+            }));
+            setConfigMsg("Face ID de administrador activado.");
+            return;
           }
         } catch (err) {
           if (err?.name === "NotAllowedError") {
-            throw new Error("Verificación de Face ID cancelada o no autorizada.");
+            throw new Error("Verificación de Face ID cancelada.");
           }
         }
       }
 
-      await new Promise((resolve) => setTimeout(resolve, 650));
-      return {
-        credentialIdB64Url: `local_faceid_${Date.now()}_${Math.random()
-          .toString(36)
-          .slice(2, 7)}`,
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const simRec = {
+        credentialIdB64Url: `admin_faceid_${Date.now()}`,
         simulated: true,
         enrolledAt: new Date().toLocaleString("es-VE"),
       };
-    },
-    []
-  );
-
-  const verifyFaceIdCredential = useCallback(async (record) => {
-    if (!record) {
-      throw new Error("No hay Face ID registrado para este perfil.");
-    }
-
-    const supportsWebAuthn = isWebAuthnSupported();
-    const hostname =
-      typeof window !== "undefined" ? window.location.hostname : "localhost";
-    const isLocalSim =
-      !record.credentialIdB64Url ||
-      String(record.credentialIdB64Url).startsWith("local_faceid_");
-
-    if (supportsWebAuthn && hostname && !isLocalSim) {
-      try {
-        const challenge = crypto.getRandomValues(new Uint8Array(32));
-        const assertion = await navigator.credentials.get({
-          publicKey: {
-            challenge,
-            rpId: hostname,
-            allowCredentials: [
-              {
-                id: base64UrlToBuffer(record.credentialIdB64Url),
-                type: "public-key",
-              },
-            ],
-            userVerification: "required",
-            timeout: 60000,
-          },
-        });
-        if (!assertion) {
-          throw new Error("No se pudo confirmar el rostro con Face ID.");
-        }
-        return { simulated: false };
-      } catch (err) {
-        if (err?.name === "NotAllowedError") {
-          throw new Error("Face ID cancelado o rostro no reconocido.");
-        }
-      }
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 650));
-    return { simulated: true };
-  }, []);
-
-  const handleEnrollClientFaceId = async (targetClientData = null) => {
-    const cleanCed = normalizeCedula(
-      targetClientData?.cedula || activeSession?.cedula || authForm.cedula || ""
-    );
-    if (cleanCed.length < 4) {
-      setFaceStatusMsg(
-        "Ingresa o ten activa una cédula válida para vincular Face ID."
-      );
-      return;
-    }
-
-    setFaceScanning(true);
-    setFaceStatusMsg("Escaneando rostro para vincular Face ID...");
-    try {
-      const existingClient = await findClientByCedula(cleanCed);
-      const resolvedName =
-        targetClientData?.name ||
-        activeSession?.name ||
-        authForm.name ||
-        existingClient?.name ||
-        `Cliente ${cleanCed}`;
-      const resolvedPhone =
-        targetClientData?.phone ||
-        activeSession?.phone ||
-        authForm.phone ||
-        existingClient?.phone ||
-        "";
-      const resolvedEmail =
-        targetClientData?.email ||
-        activeSession?.email ||
-        authForm.email ||
-        existingClient?.email ||
-        "";
-
-      const cred = await enrollFaceIdCredential({
-        label: resolvedName,
-        rpName: "Barber Studio Rodriguez",
-        userName: resolvedEmail || `${cleanCed}@barberstudio.local`,
-        displayName: `${resolvedName} (${cleanCed})`,
-      });
-
-      const entry = {
-        ...cred,
-        cedula: cleanCed,
-        name: resolvedName,
-        phone: resolvedPhone,
-        email: resolvedEmail,
-      };
-
-      setFaceRegistry((prev) => ({
-        ...prev,
-        clients: {
-          ...prev.clients,
-          [cleanCed]: entry,
-        },
-      }));
-
+      setAdminFaceId(simRec);
       setState((prev) => ({
         ...prev,
         activityHistory: appendLog(
           prev,
-          "Face ID",
-          `Face ID vinculado a ${resolvedName} (CI ${cleanCed})${
-            cred.simulated ? " [modo local]" : ""
-          }`
-        ),
-      }));
-
-      setFaceStatusMsg(
-        `Face ID activado para CI ${cleanCed}${
-          cred.simulated ? " (modo de prueba local)" : ""
-        }.`
-      );
-    } catch (err) {
-      setFaceStatusMsg(err.message || "No se pudo activar Face ID.");
-    } finally {
-      setFaceScanning(false);
-    }
-  };
-
-  const handleLoginWithFaceId = async () => {
-    const cleanCed = normalizeCedula(authForm.cedula || "");
-    const registeredMap = faceRegistry.clients || {};
-    const targetRecord = cleanCed
-      ? registeredMap[cleanCed]
-      : Object.values(registeredMap)[0];
-
-    if (!targetRecord) {
-      setAuthNotice(
-        cleanCed
-          ? `La cédula ${cleanCed} aún no tiene Face ID activado. Entra con tu cédula o regístrate y activa Face ID.`
-          : "Aún no hay ningún Face ID de cliente activado en este dispositivo."
-      );
-      return;
-    }
-
-    setFaceScanning(true);
-    setAuthNotice("Verificando rostro con Face ID...");
-    try {
-      await verifyFaceIdCredential(targetRecord);
-      const latestClient = await findClientByCedula(targetRecord.cedula);
-      openClientSession(
-        {
-          id: latestClient?.id,
-          cedula: targetRecord.cedula,
-          name: latestClient?.name || targetRecord.name,
-          phone: latestClient?.phone || targetRecord.phone || "",
-          email: latestClient?.email || targetRecord.email || "",
-        },
-        `Ingreso con Face ID (${latestClient?.name || targetRecord.name} • CI ${
-          targetRecord.cedula
-        })${targetRecord.simulated ? " [modo local]" : ""} — Sesión 15m`
-      );
-    } catch (err) {
-      setAuthNotice(err.message || "Error al autenticar con Face ID.");
-    } finally {
-      setFaceScanning(false);
-    }
-  };
-
-  const handleRemoveClientFaceId = (rawCed) => {
-    const cleanCed = normalizeCedula(rawCed || "");
-    if (!cleanCed) return;
-    setFaceRegistry((prev) => {
-      const nextClients = { ...(prev.clients || {}) };
-      delete nextClients[cleanCed];
-      return { ...prev, clients: nextClients };
-    });
-    setFaceStatusMsg(`Face ID eliminado para la cédula ${cleanCed}.`);
-  };
-
-  const handleEnrollAdminFaceId = async () => {
-    setFaceScanning(true);
-    setConfigMsg("");
-    try {
-      const cred = await enrollFaceIdCredential({
-        label: "Administrador Barber Studio",
-        rpName: "Barber Studio Rodriguez Admin",
-        userName: "admin@barberstudio.local",
-        displayName: "Administrador Barber Studio Rodriguez",
-      });
-      setFaceRegistry((prev) => ({
-        ...prev,
-        admin: { ...cred, role: "admin" },
-      }));
-      setState((prev) => ({
-        ...prev,
-        activityHistory: appendLog(
-          prev,
-          "Face ID",
-          `Face ID activado para el Panel de Administrador${
-            cred.simulated ? " [modo local]" : ""
-          }`
+          "Admin Face ID",
+          "Face ID de administrador activado (modo de prueba local)"
         ),
       }));
       setConfigMsg(
-        `Face ID de administrador activado${
-          cred.simulated ? " (modo de prueba local)" : ""
-        }.`
+        "Face ID de administrador activado (modo de prueba local)."
       );
     } catch (err) {
-      setConfigMsg(err.message || "No se pudo activar Face ID de administrador.");
+      setConfigMsg(err.message || "No se pudo activar Face ID.");
     } finally {
-      setFaceScanning(false);
+      setAdminFaceScanning(false);
     }
   };
 
   const handleUnlockAdminWithFaceId = async () => {
-    if (!faceRegistry.admin) {
+    if (!adminFaceId) {
       setPinError(
-        "Primero desbloquea con PIN y activa Face ID en Configuración."
+        "Primero entra con tu PIN de 4 dígitos y activa Face ID en Configuración."
       );
       return;
     }
-    setFaceScanning(true);
+    setAdminFaceScanning(true);
     setPinError("");
     try {
-      await verifyFaceIdCredential(faceRegistry.admin);
+      const supportsWebAuthn = isWebAuthnSupported();
+      const hostname =
+        typeof window !== "undefined" ? window.location.hostname : "localhost";
+      const isLocalSim =
+        !adminFaceId.credentialIdB64Url ||
+        String(adminFaceId.credentialIdB64Url).startsWith("admin_faceid_");
+
+      if (supportsWebAuthn && hostname && !isLocalSim) {
+        try {
+          const challenge = crypto.getRandomValues(new Uint8Array(32));
+          const assertion = await navigator.credentials.get({
+            publicKey: {
+              challenge,
+              rpId: hostname,
+              allowCredentials: [
+                {
+                  id: base64UrlToBuffer(adminFaceId.credentialIdB64Url),
+                  type: "public-key",
+                },
+              ],
+              userVerification: "required",
+              timeout: 60000,
+            },
+          });
+          if (!assertion) {
+            throw new Error("No se pudo verificar el rostro.");
+          }
+        } catch (err) {
+          if (err?.name === "NotAllowedError") {
+            throw new Error("Face ID cancelado o no reconocido.");
+          }
+        }
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      }
+
       setAdminUnlocked(true);
       setPinInput("");
       pullCloudData();
@@ -1853,16 +1699,16 @@ export default function App() {
         ...prev,
         activityHistory: appendLog(
           prev,
-          "Admin",
-          `Panel del barbero desbloqueado con Face ID${
-            faceRegistry.admin?.simulated ? " [modo local]" : ""
+          "Admin Face ID",
+          `Panel de administrador desbloqueado con Face ID${
+            adminFaceId.simulated ? " [modo local]" : ""
           }`
         ),
       }));
     } catch (err) {
-      setPinError(err.message || "Face ID no verificado.");
+      setPinError(err.message || "Error al verificar Face ID.");
     } finally {
-      setFaceScanning(false);
+      setAdminFaceScanning(false);
     }
   };
 
@@ -2630,12 +2476,12 @@ export default function App() {
     mode === "admin"
       ? adminUnlocked
         ? "Modo barbero activo"
-        : "Acceso protegido por PIN / Face ID"
+        : "Acceso protegido por PIN"
       : activeSession?.name
       ? `Cliente: ${activeSession.name}${
           activeSession.cedula ? ` • CI ${activeSession.cedula}` : ""
         } • ${sessionClock}`
-      : "Invitado • Ingresa con cédula o Face ID";
+      : "Invitado • Ingresa con tu cédula";
 
   const avatarInitial =
     mode === "admin"
@@ -2684,32 +2530,15 @@ export default function App() {
     }
   };
 
-  const currentClientFaceIdRecord = useMemo(() => {
-    const cleanCed = normalizeCedula(
-      activeSession?.cedula || authForm.cedula || ""
-    );
-    if (cleanCed && faceRegistry.clients?.[cleanCed]) {
-      return faceRegistry.clients[cleanCed];
-    }
-    if (!cleanCed && !activeSession) {
-      const list = Object.values(faceRegistry.clients || {});
-      return list[0] || null;
-    }
-    return null;
-  }, [activeSession, authForm.cedula, faceRegistry.clients]);
-
   const renderClientAuthFields = (compact = false) => {
     const cleanCedula = normalizeCedula(authForm.cedula || "");
     const showRegFields = Boolean(authForm.needsRegistration);
-    const hasAnyClientFaceId =
-      Object.keys(faceRegistry.clients || {}).length > 0;
 
     return (
       <div className="space-y-3.5 text-xs">
         <div className="space-y-2">
           <p className={`text-xs ${palette.accentText} font-semibold`}>
-            Si ya estás registrado, ingresa con tu cédula o usa Face ID para entrar
-            directo.
+            Si ya estás registrado, ingresa con tu cédula para entrar directo.
           </p>
           <div className="flex flex-col sm:flex-row gap-2.5">
             <input
@@ -2729,31 +2558,13 @@ export default function App() {
             />
             <button
               type="button"
-              disabled={authLoading || faceScanning}
+              disabled={authLoading}
               onClick={handleCheckCedulaOrLogin}
               className={`px-6 py-3.5 rounded-full font-extrabold text-xs tracking-wide shrink-0 ${palette.primaryBtn}`}
             >
               {authLoading ? "Buscando..." : "Entrar →"}
             </button>
           </div>
-
-          <button
-            type="button"
-            disabled={faceScanning || authLoading}
-            onClick={handleLoginWithFaceId}
-            className={`w-full py-3 rounded-full font-bold text-xs flex items-center justify-center gap-2 ${palette.secondaryPillBtn}`}
-          >
-            <span>🪪</span>
-            <span>
-              {faceScanning
-                ? "Verificando Face ID..."
-                : currentClientFaceIdRecord
-                ? `Entrar con Face ID (${currentClientFaceIdRecord.cedula})`
-                : hasAnyClientFaceId
-                ? "Entrar con Face ID"
-                : "Face ID (vincula en tu perfil o cédula)"}
-            </span>
-          </button>
 
           <div className="pt-1 flex items-center justify-between gap-2">
             <button
@@ -3059,7 +2870,7 @@ export default function App() {
               className={`${panelCard} p-6 max-w-xs mx-auto space-y-4 text-center`}
             >
               <span className="text-[10px] uppercase tracking-[0.25em] text-zinc-300 font-semibold">
-                ACCESO RESTRINGIDO
+                ACCESO RESTRINGIDO • ADMIN
               </span>
               <h2 className="text-2xl font-serif font-normal text-white">
                 Panel del barbero
@@ -3069,16 +2880,18 @@ export default function App() {
                 agenda, las finanzas y los fiados.
               </p>
 
-              {faceRegistry.admin && (
+              {adminFaceId && (
                 <button
                   type="button"
-                  disabled={faceScanning}
+                  disabled={adminFaceScanning}
                   onClick={handleUnlockAdminWithFaceId}
                   className={`w-full py-2.5 rounded-full text-xs font-extrabold flex items-center justify-center gap-2 ${palette.primaryBtn}`}
                 >
                   <span>🪪</span>
                   <span>
-                    {faceScanning ? "Escaneando..." : "Desbloquear con Face ID"}
+                    {adminFaceScanning
+                      ? "Escaneando Face ID..."
+                      : "Entrar con Face ID (Admin)"}
                   </span>
                 </button>
               )}
@@ -3491,12 +3304,6 @@ export default function App() {
                         const visitsCount = Array.isArray(client.visits)
                           ? client.visits.length
                           : 0;
-                        const hasFace = Boolean(
-                          client.cedula &&
-                            faceRegistry.clients?.[
-                              normalizeCedula(client.cedula)
-                            ]
-                        );
                         return (
                           <button
                             key={client.key}
@@ -3518,7 +3325,6 @@ export default function App() {
                                 <p className="font-bold text-sm text-white truncate">
                                   {client.name}
                                   {client.cedula ? ` • CI: ${client.cedula}` : ""}
-                                  {hasFace ? " • Face ID ✓" : ""}
                                 </p>
                                 <p className="text-zinc-300 truncate">
                                   {client.phone || "Sin teléfono"}
@@ -4686,44 +4492,39 @@ export default function App() {
                 <div className="space-y-4 text-xs">
                   <div className={`${panelCard} p-5 space-y-3`}>
                     <p className="font-bold text-sm">
-                      Seguridad Biométrica (Face ID del Administrador)
+                      Face ID de Administrador
                     </p>
                     <p className="text-zinc-300">
                       Estado:{" "}
-                      {faceRegistry.admin
+                      {adminFaceId
                         ? `Activo (${
-                            faceRegistry.admin.simulated
-                              ? "modo local"
-                              : "WebAuthn"
-                          } • ${faceRegistry.admin.enrolledAt || ""})`
-                        : "No configurado"}
+                            adminFaceId.simulated ? "modo local" : "WebAuthn"
+                          } • ${adminFaceId.enrolledAt || ""})`
+                        : "No activado"}
                     </p>
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        disabled={faceScanning}
+                        disabled={adminFaceScanning}
                         onClick={handleEnrollAdminFaceId}
                         className={`px-4 py-2 rounded-full font-bold ${palette.primaryBtn}`}
                       >
-                        {faceScanning
+                        {adminFaceScanning
                           ? "Escaneando..."
-                          : faceRegistry.admin
+                          : adminFaceId
                           ? "Actualizar Face ID Admin"
                           : "Activar Face ID Admin"}
                       </button>
-                      {faceRegistry.admin && (
+                      {adminFaceId && (
                         <button
                           type="button"
                           onClick={() => {
-                            setFaceRegistry((prev) => ({
-                              ...prev,
-                              admin: null,
-                            }));
-                            setConfigMsg("Face ID de administrador eliminado.");
+                            setAdminFaceId(null);
+                            setConfigMsg("Face ID de administrador desactivado.");
                           }}
                           className={`px-4 py-2 rounded-full font-semibold ${palette.secondaryPillBtn}`}
                         >
-                          Quitar Face ID Admin
+                          Desactivar Face ID
                         </button>
                       )}
                     </div>
@@ -5080,10 +4881,10 @@ export default function App() {
                   <span
                     className={`text-[10px] uppercase tracking-[0.22em] ${palette.accentText} font-semibold`}
                   >
-                    PASO 1 DE 2 • ACCESO POR CÉDULA O FACE ID
+                    PASO 1 DE 2 • ACCESO POR CÉDULA
                   </span>
                   <span className="text-[11px] px-3 py-1 rounded-full bg-white/10 border border-white/20 text-zinc-200">
-                    {activeSession ? `Sesión ${sessionClock}` : "Cédula / Face ID"}
+                    {activeSession ? `Sesión ${sessionClock}` : "Cédula"}
                   </span>
                 </div>
 
@@ -5097,8 +4898,8 @@ export default function App() {
                     </h2>
                   </div>
                   <p className="text-xs text-zinc-300 leading-relaxed">
-                    Entra directo con tu cédula o Face ID si ya estás registrado,
-                    o usa el registro nuevo para guardar tus datos desde hoy.
+                    Entra directo con tu cédula si ya estás registrado, o usa el
+                    registro nuevo para guardar tus datos desde hoy.
                   </p>
                 </div>
 
@@ -6204,64 +6005,15 @@ export default function App() {
 
                 {activeSession ? (
                   <div className="space-y-3 text-xs">
-                    <div className={`${subCard} p-4 space-y-2.5`}>
-                      <div>
-                        <p className="font-bold text-sm">
-                          {activeSession.name}
-                        </p>
-                        <p className="text-zinc-300">
-                          {activeSession.cedula
-                            ? `Cédula: ${activeSession.cedula} • `
-                            : ""}
-                          Teléfono: {activeSession.phone}
-                          {activeSession.email ? ` • ${activeSession.email}` : ""}
-                        </p>
-                      </div>
-
-                      <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <p className="font-semibold text-white">
-                            Face ID de cliente
-                          </p>
-                          <p className="text-zinc-400">
-                            {currentClientFaceIdRecord
-                              ? `Vinculado${
-                                  currentClientFaceIdRecord.simulated
-                                    ? " (modo local)"
-                                    : " (WebAuthn)"
-                                }`
-                              : "Sin vincular"}
-                          </p>
-                        </div>
-                        <div className="flex gap-1.5">
-                          <button
-                            type="button"
-                            disabled={faceScanning}
-                            onClick={() => handleEnrollClientFaceId(activeSession)}
-                            className={`px-3.5 py-1.5 rounded-full font-bold ${palette.primaryBtn}`}
-                          >
-                            {faceScanning
-                              ? "Escaneando..."
-                              : currentClientFaceIdRecord
-                              ? "Actualizar Face ID"
-                              : "Activar Face ID"}
-                          </button>
-                          {currentClientFaceIdRecord && activeSession.cedula && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleRemoveClientFaceId(activeSession.cedula)
-                              }
-                              className={`px-3 py-1.5 rounded-full font-semibold ${palette.secondaryPillBtn}`}
-                            >
-                              Quitar
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      {faceStatusMsg && (
-                        <p className="text-emerald-300">{faceStatusMsg}</p>
-                      )}
+                    <div className={`${subCard} p-4`}>
+                      <p className="font-bold text-sm">{activeSession.name}</p>
+                      <p className="text-zinc-300">
+                        {activeSession.cedula
+                          ? `Cédula: ${activeSession.cedula} • `
+                          : ""}
+                        Teléfono: {activeSession.phone}
+                        {activeSession.email ? ` • ${activeSession.email}` : ""}
+                      </p>
                     </div>
 
                     <div className={`${subCard} p-4 space-y-2`}>
