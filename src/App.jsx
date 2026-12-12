@@ -985,9 +985,10 @@ export default function App() {
 
   useEffect(() => {
     if (activeSession?.cedula) {
-      setBooking((prev) =>
-        prev.cedula ? prev : { ...prev, cedula: activeSession.cedula }
-      );
+      setBooking((prev) => ({
+        ...prev,
+        cedula: normalizeCedula(activeSession.cedula),
+      }));
     }
   }, [activeSession]);
 
@@ -1104,10 +1105,20 @@ export default function App() {
     );
   }, [sortedClientsAZ, selectedClientKey]);
 
+  const myAppointments = useMemo(() => {
+    if (!activeSession) return [];
+    const sessCed = normalizeCedula(activeSession.cedula || "");
+    const sessName = String(activeSession.name || "").trim().toLowerCase();
+    return (state.appointments || []).filter((a) => {
+      const aCed = normalizeCedula(a.cedula || "");
+      const aName = String(a.clientName || "").trim().toLowerCase();
+      return (sessCed && aCed === sessCed) || (sessName && aName === sessName);
+    });
+  }, [activeSession, state.appointments]);
+
   const toBs = (usd) =>
     (Number(usd || 0) * Number(state.bcvRate || 1)).toFixed(2);
 
-  // Funciones exclusivas del panel de Administrador
   const handleUpdateServicePrice = (serviceId, nextPriceRaw) => {
     if (!(mode === "admin" && adminUnlocked)) return;
     const parsed = parseFloat(nextPriceRaw);
@@ -1304,7 +1315,10 @@ export default function App() {
         syncClientToCloud(savedClient);
       }
 
-      setBooking((prev) => ({ ...prev, cedula: cleanCedula || prev.cedula }));
+      setBooking((prev) => ({
+        ...prev,
+        cedula: cleanCedula || prev.cedula,
+      }));
       setAuthForm({
         cedula: cleanCedula,
         name: cleanName,
@@ -1321,11 +1335,24 @@ export default function App() {
     [state.clients, syncClientToCloud]
   );
 
+  const handleOpenNewRegistration = useCallback(() => {
+    const cleanCedula = normalizeCedula(authForm.cedula || "");
+    setAuthForm((prev) => ({
+      ...prev,
+      cedula: cleanCedula,
+      needsRegistration: true,
+      foundExisting: false,
+    }));
+    setAuthNotice(
+      "Completa tus 4 datos (cédula, nombre y apellido, teléfono y correo) para guardar tu cuenta desde el primer ingreso."
+    );
+  }, [authForm.cedula]);
+
   const handleCheckCedulaOrLogin = async (e) => {
-    e.preventDefault();
+    if (e?.preventDefault) e.preventDefault();
     const cleanCedula = normalizeCedula(authForm.cedula || "");
     if (cleanCedula.length < 4) {
-      setAuthNotice("Ingresa tu número de cédula para continuar.");
+      setAuthNotice("Ingresa tu número de cédula para entrar directo.");
       return;
     }
 
@@ -1349,7 +1376,7 @@ export default function App() {
         foundExisting: false,
       }));
       setAuthNotice(
-        `La cédula ${cleanCedula} no está registrada aún. Completa tu nombre, celular y correo para registrarte una sola vez.`
+        `La cédula ${cleanCedula} aún no está registrada. Completa cédula, nombre, teléfono y correo para registrarte de una vez.`
       );
     } catch (err) {
       setAuthNotice(`Error al consultar la cédula: ${err.message}`);
@@ -1359,7 +1386,7 @@ export default function App() {
   };
 
   const handleSendCode = (e) => {
-    e.preventDefault();
+    if (e?.preventDefault) e.preventDefault();
     const cleanCedula = normalizeCedula(authForm.cedula || "");
     const cleanName = authForm.name.trim();
     const cleanPhone = authForm.phone.trim();
@@ -1373,7 +1400,7 @@ export default function App() {
       !isValidEmail(cleanEmail)
     ) {
       setAuthNotice(
-        "Completa tu cédula, nombre y apellido, celular y un correo electrónico válido para enviar la verificación."
+        "Completa los 4 campos obligatorios: cédula, nombre y apellido, teléfono y correo electrónico válido."
       );
       return;
     }
@@ -1387,7 +1414,7 @@ export default function App() {
   };
 
   const handleRegisterAndLogin = (e) => {
-    e.preventDefault();
+    if (e?.preventDefault) e.preventDefault();
     const cleanCedula = normalizeCedula(authForm.cedula || "");
     const cleanName = authForm.name.trim();
     const cleanPhone = authForm.phone.trim();
@@ -1395,12 +1422,12 @@ export default function App() {
     const phoneDigits = normalizePhoneDigits(cleanPhone);
 
     if (cleanCedula.length < 4) {
-      setAuthNotice("La cédula es obligatoria para registrarte e ingresar luego con ella.");
+      setAuthNotice("La cédula es obligatoria para registrarte y entrar luego con ella.");
       return;
     }
     if (!cleanName || phoneDigits.length < 7 || !isValidEmail(cleanEmail)) {
       setAuthNotice(
-        "Completa tu nombre y apellido, número de celular y un correo electrónico válido para continuar."
+        "Completa cédula, nombre y apellido, número de teléfono y correo electrónico válido para continuar."
       );
       return;
     }
@@ -1412,7 +1439,7 @@ export default function App() {
         phone: cleanPhone,
         email: cleanEmail,
       },
-      `Cliente registrado con cédula ${cleanCedula} (${cleanName} • ${cleanEmail}) — Sesión 15m`
+      `Nuevo cliente registrado con cédula ${cleanCedula} (${cleanName} • ${cleanPhone} • ${cleanEmail}) — Sesión 15m`
     );
   };
 
@@ -1463,17 +1490,20 @@ export default function App() {
     e.preventDefault();
     if (!activeSession || !isValidEmail(activeSession.email)) {
       setBookingMsg(
-        "Regístrate o inicia sesión en Perfil con tu cédula, nombre, apellido, celular y correo electrónico para continuar."
+        "Regístrate o inicia sesión en Entrada / Perfil con tu cédula, nombre, teléfono y correo electrónico para continuar."
       );
-      setNavTab("perfil");
+      setNavTab("entrada");
       return;
     }
     if (!daySlots.includes(booking.time) || takenSlots.has(booking.time)) {
       setBookingMsg("Ese turno de 30 min ya no está disponible.");
       return;
     }
-    const cleanPayCedula = normalizeCedula(booking.cedula || activeSession.cedula || "");
-    if (!booking.reference.trim() || !cleanPayCedula) {
+    const cleanPayCedula = normalizeCedula(
+      booking.cedula || activeSession.cedula || ""
+    );
+    const cleanRef = booking.reference.trim();
+    if (!cleanRef || !cleanPayCedula) {
       setBookingMsg("Ingresa el número de referencia y la cédula del autopago.");
       return;
     }
@@ -1492,24 +1522,30 @@ export default function App() {
       time: booking.time,
       note: booking.note.trim(),
       paymentChannel: booking.paymentChannel,
-      reference: booking.reference.trim(),
+      reference: cleanRef,
       cedula: cleanPayCedula,
       hasReceipt: Boolean(booking.receiptImg),
       status: "por_confirmar",
     };
 
+    const effectiveCedula = activeSession.cedula || cleanPayCedula;
     const nextClients = upsertClientRecord(state.clients || [], {
-      cedula: activeSession.cedula || cleanPayCedula,
+      cedula: effectiveCedula,
       name: activeSession.name,
       phone: activeSession.phone || "",
       email: activeSession.email || "",
     });
     const savedClient = nextClients.find(
       (c) =>
-        (activeSession.cedula &&
-          normalizeCedula(c.cedula || "") === normalizeCedula(activeSession.cedula)) ||
+        (effectiveCedula &&
+          normalizeCedula(c.cedula || "") === effectiveCedula) ||
         c.name.toLowerCase() === activeSession.name.toLowerCase()
     );
+
+    const updatedSession =
+      !activeSession.cedula && effectiveCedula
+        ? { ...activeSession, cedula: effectiveCedula }
+        : activeSession;
 
     const cleanPhone = String(state.barberWhatsapp || "584120000000").replace(
       /\D/g,
@@ -1518,14 +1554,14 @@ export default function App() {
     const waText = [
       "Hola barbero, el pago de la cita ya está listo.",
       `Cliente: ${activeSession.name}`,
-      activeSession.cedula ? `Cédula cliente: ${activeSession.cedula}` : "",
-      activeSession.phone ? `Celular: ${activeSession.phone}` : "",
+      effectiveCedula ? `Cédula cliente: ${effectiveCedula}` : "",
+      activeSession.phone ? `Teléfono: ${activeSession.phone}` : "",
       activeSession.email ? `Correo: ${activeSession.email}` : "",
       `Servicio: ${srv.name} ($${srv.priceUSD} / Bs. ${toBs(srv.priceUSD)})`,
       booking.selectedModelCut ? `Modelo elegido: ${booking.selectedModelCut}` : "",
       `Fecha y hora: ${selectedDateStr} a las ${booking.time}`,
       `Método: ${booking.paymentChannel}`,
-      `Referencia: ${booking.reference.trim()}`,
+      `Referencia: ${cleanRef}`,
       `Cédula pagador: ${cleanPayCedula}`,
       `Captura: ${
         booking.receiptImg
@@ -1543,11 +1579,12 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       clients: nextClients,
+      clientSession: updatedSession,
       appointments: [newAppt, ...prev.appointments],
       activityHistory: appendLog(
         prev,
         "Autopago",
-        `Autopago enviado por ${activeSession.name} • Ref ${booking.reference.trim()} • ${selectedDateStr} ${booking.time}`
+        `Autopago enviado por ${activeSession.name} • Ref ${cleanRef} • ${selectedDateStr} ${booking.time}`
       ),
     }));
 
@@ -1562,7 +1599,7 @@ export default function App() {
       ...prev,
       note: "",
       reference: "",
-      cedula: activeSession.cedula || "",
+      cedula: effectiveCedula || "",
       receiptImg: "",
       receiptName: "",
     }));
@@ -2046,29 +2083,30 @@ export default function App() {
 
   const renderClientAuthFields = (compact = false) => {
     const cleanCedula = normalizeCedula(authForm.cedula || "");
-    const showRegFields = Boolean(authForm.needsRegistration && cleanCedula);
+    const showRegFields = Boolean(authForm.needsRegistration);
 
     return (
       <div className="space-y-3 text-xs">
-        <div className="flex flex-col sm:flex-row gap-2">
-          <input
-            type="text"
-            required
-            placeholder="Cédula (ej. V-12345678 o 12345678)"
-            value={authForm.cedula}
-            onChange={(e) => {
-              const nextCed = e.target.value;
-              setAuthForm((prev) => ({
-                ...prev,
-                cedula: nextCed,
-                needsRegistration: false,
-                foundExisting: false,
-              }));
-              setAuthNotice("");
-            }}
-            className="flex-1 px-4 py-3 rounded-2xl bg-black/40 border border-amber-300/40 backdrop-blur-md text-white placeholder:text-zinc-400 font-semibold"
-          />
-          {!showRegFields && (
+        <div className="space-y-1.5">
+          <p className="text-[11px] text-amber-200 font-medium">
+            Si ya estás registrado, ingresa con tu cédula para entrar directo.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              placeholder="Cédula (ej. V-12345678 o 12345678)"
+              value={authForm.cedula}
+              onChange={(e) => {
+                const nextCed = e.target.value;
+                setAuthForm((prev) => ({
+                  ...prev,
+                  cedula: nextCed,
+                  foundExisting: false,
+                }));
+                setAuthNotice("");
+              }}
+              className="flex-1 px-4 py-3 rounded-2xl bg-black/40 border border-amber-300/40 backdrop-blur-md text-white placeholder:text-zinc-400 font-semibold"
+            />
             <button
               type="button"
               disabled={authLoading}
@@ -2077,18 +2115,48 @@ export default function App() {
             >
               {authLoading ? "Buscando..." : "Ingresar con Cédula →"}
             </button>
-          )}
+          </div>
+
+          <div className="pt-0.5 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={handleOpenNewRegistration}
+              className="text-left text-[11px] font-extrabold uppercase tracking-wider text-amber-300 hover:text-amber-200 underline underline-offset-4"
+            >
+              SI ERES NUEVO REGÍSTRATE AQUÍ
+            </button>
+            {showRegFields && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthForm((prev) => ({ ...prev, needsRegistration: false }));
+                  setAuthNotice("");
+                }}
+                className="text-[11px] text-zinc-400 hover:text-zinc-200 underline"
+              >
+                Ocultar registro
+              </button>
+            )}
+          </div>
         </div>
 
         {showRegFields && (
-          <div className="space-y-3 pt-1 border-t border-white/15">
-            <p className="text-[11px] text-amber-300 font-semibold">
-              Primer ingreso para cédula {cleanCedula} — completa tus datos una sola vez:
+          <div className="space-y-2.5 pt-2.5 border-t border-white/15">
+            <p className="text-[11px] text-emerald-300 font-semibold">
+              Registro de usuario nuevo — completa tus 4 datos y se guardarán para tus próximos ingresos:
             </p>
             <input
               type="text"
-              required
-              placeholder="Nombre y apellido"
+              placeholder="1. Cédula (ej. V-12345678)"
+              value={authForm.cedula}
+              onChange={(e) =>
+                setAuthForm({ ...authForm, cedula: e.target.value })
+              }
+              className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-amber-300/35 backdrop-blur-md text-white placeholder:text-zinc-400"
+            />
+            <input
+              type="text"
+              placeholder="2. Nombre y apellido"
               value={authForm.name}
               onChange={(e) =>
                 setAuthForm({ ...authForm, name: e.target.value })
@@ -2097,8 +2165,7 @@ export default function App() {
             />
             <input
               type="tel"
-              required
-              placeholder="Número de celular (ej. 04120000000)"
+              placeholder="3. Número de teléfono (ej. 04120000000)"
               value={authForm.phone}
               onChange={(e) =>
                 setAuthForm({ ...authForm, phone: e.target.value })
@@ -2107,8 +2174,7 @@ export default function App() {
             />
             <input
               type="email"
-              required
-              placeholder="Correo electrónico (obligatorio)"
+              placeholder="4. Correo electrónico"
               value={authForm.email}
               onChange={(e) =>
                 setAuthForm({ ...authForm, email: e.target.value })
@@ -2126,19 +2192,25 @@ export default function App() {
               </button>
               <input
                 type="text"
-                placeholder="Código de verificación"
+                placeholder="Código de verificación (opcional)"
                 value={codeInput}
                 onChange={(e) => setCodeInput(e.target.value)}
                 className="flex-1 min-w-[140px] px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/20"
               />
             </div>
 
+            {generatedCode && (
+              <p className="text-[11px] text-zinc-300">
+                Código generado: <b>{generatedCode}</b>
+              </p>
+            )}
+
             <button
               type="button"
               onClick={handleRegisterAndLogin}
               className={`w-full py-3.5 rounded-2xl font-extrabold text-xs tracking-wide ${palette.primaryBtn}`}
             >
-              Registrar y Continuar →
+              Registrar y Entrar {cleanCedula ? `(${cleanCedula})` : ""} →
             </button>
           </div>
         )}
@@ -2474,7 +2546,9 @@ export default function App() {
 
               {adminTab === "resumen" && (
                 <div className="space-y-4 text-xs">
-                  <div className={`${panelCard} p-5 flex flex-wrap items-center justify-between gap-3`}>
+                  <div
+                    className={`${panelCard} p-5 flex flex-wrap items-center justify-between gap-3`}
+                  >
                     <div>
                       <span className="text-[10px] uppercase tracking-[0.22em] text-zinc-300 font-semibold">
                         CENTRO DE CONTROL • {cloudStatus.toUpperCase()}
@@ -2506,7 +2580,9 @@ export default function App() {
                     </div>
                     <div className={`${panelCard} p-4`}>
                       <p className="text-zinc-300">Fiados Pendientes</p>
-                      <p className={`text-base font-bold ${palette.accentText} mt-1`}>
+                      <p
+                        className={`text-base font-bold ${palette.accentText} mt-1`}
+                      >
                         ${pendingFiadosUSD.toFixed(2)}
                       </p>
                       <p className="text-zinc-400">
@@ -2524,7 +2600,9 @@ export default function App() {
                     </div>
                     <div className={`${panelCard} p-4`}>
                       <p className={palette.accentText}>Comisión ({commRate}%)</p>
-                      <p className={`text-base font-bold ${palette.accentText} mt-1`}>
+                      <p
+                        className={`text-base font-bold ${palette.accentText} mt-1`}
+                      >
                         ${commissionDueUSD.toFixed(2)}
                       </p>
                       <p className="text-zinc-400">
@@ -2543,7 +2621,9 @@ export default function App() {
                         onClick={() => setAdminTab("clientes")}
                         className={`${subCard} p-3 text-left hover:border-amber-300/60`}
                       >
-                        <p className="font-bold text-white">Clientes ({sortedClientsAZ.length})</p>
+                        <p className="font-bold text-white">
+                          Clientes ({sortedClientsAZ.length})
+                        </p>
                         <p className="text-zinc-400">Ver base A–Z</p>
                       </button>
                       <button
@@ -2551,7 +2631,9 @@ export default function App() {
                         onClick={() => setAdminTab("agenda")}
                         className={`${subCard} p-3 text-left hover:border-amber-300/60`}
                       >
-                        <p className="font-bold text-white">Agenda ({state.appointments.length})</p>
+                        <p className="font-bold text-white">
+                          Agenda ({state.appointments.length})
+                        </p>
                         <p className="text-zinc-400">Turnos y pagos</p>
                       </button>
                       <button
@@ -2589,7 +2671,9 @@ export default function App() {
                     {(state.activityHistory || []).slice(0, 3).map((log) => (
                       <div key={log.id} className={`${subCard} p-3`}>
                         <div className="flex items-center justify-between text-[11px]">
-                          <span className={`font-semibold ${palette.accentText}`}>
+                          <span
+                            className={`font-semibold ${palette.accentText}`}
+                          >
                             {log.module}
                           </span>
                           <span className="text-zinc-400">{log.timestamp}</span>
@@ -2627,7 +2711,7 @@ export default function App() {
 
                     <input
                       type="text"
-                      placeholder="Buscar por cédula, nombre, apellido, celular o correo..."
+                      placeholder="Buscar por cédula, nombre, apellido, teléfono o correo..."
                       value={clientSearch}
                       onChange={(e) => setClientSearch(e.target.value)}
                       className="w-full px-3.5 py-2.5 rounded-2xl bg-black/40 border border-white/15 backdrop-blur-md"
@@ -2705,7 +2789,7 @@ export default function App() {
                       />
                       <input
                         type="text"
-                        placeholder="Número de celular"
+                        placeholder="Número de teléfono"
                         value={newClientForm.phone}
                         onChange={(e) =>
                           setNewClientForm({
@@ -2738,7 +2822,9 @@ export default function App() {
 
                   <div className="space-y-2">
                     {filteredClientsAZ.length === 0 ? (
-                      <div className={`${panelCard} p-6 text-center text-zinc-400`}>
+                      <div
+                        className={`${panelCard} p-6 text-center text-zinc-400`}
+                      >
                         No hay clientes registrados que coincidan con la búsqueda.
                       </div>
                     ) : (
@@ -2770,7 +2856,7 @@ export default function App() {
                                   {client.cedula ? ` • CI: ${client.cedula}` : ""}
                                 </p>
                                 <p className="text-zinc-300 truncate">
-                                  {client.phone || "Sin celular"}
+                                  {client.phone || "Sin teléfono"}
                                   {client.email ? ` • ${client.email}` : ""}
                                 </p>
                               </div>
@@ -2806,7 +2892,7 @@ export default function App() {
                               : ""}
                           </h3>
                           <p className="text-zinc-300">
-                            {activeClientRecord.phone || "Sin celular"}
+                            {activeClientRecord.phone || "Sin teléfono"}
                             {activeClientRecord.email
                               ? ` • ${activeClientRecord.email}`
                               : ""}
@@ -2877,7 +2963,9 @@ export default function App() {
                     <p className="text-zinc-300">{selectedDateStr}</p>
                   </div>
 
-                  <div className={`${subCard} p-4 flex items-center justify-between`}>
+                  <div
+                    className={`${subCard} p-4 flex items-center justify-between`}
+                  >
                     <span className="text-zinc-200">
                       {state.appointments.length} cita(s) registradas
                     </span>
@@ -2888,83 +2976,106 @@ export default function App() {
 
                   <div className="space-y-2.5">
                     {state.appointments.length === 0 ? (
-                      <div className={`${panelCard} p-6 text-center text-zinc-400`}>
+                      <div
+                        className={`${panelCard} p-6 text-center text-zinc-400`}
+                      >
                         No hay citas registradas para este día.
                       </div>
                     ) : (
-                      state.appointments.map((a) => (
-                        <div key={a.id} className={`${panelCard} p-4 space-y-2`}>
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                              <p className="font-bold text-white">
-                                {a.clientName} — {a.serviceName} (${a.priceUSD})
-                              </p>
-                              <p className="text-zinc-300">
-                                {a.date} • {a.time} •{" "}
-                                <span className={`font-semibold ${palette.accentText}`}>
-                                  {a.status}
-                                </span>
-                              </p>
-                              {a.email && (
-                                <p className="text-zinc-400 mt-0.5">
-                                  Correo: {a.email}
-                                </p>
-                              )}
-                              {a.modelStyle && (
-                                <p className="text-emerald-300 mt-0.5">
-                                  Modelo solicitado: <b>{a.modelStyle}</b>
-                                </p>
-                              )}
-                              {a.reference && (
-                                <p className="text-zinc-200 mt-0.5">
-                                  Ref: <b>{a.reference}</b> • Cédula:{" "}
-                                  <b>{a.cedula}</b> • {a.paymentChannel} •{" "}
-                                  {a.hasReceipt
-                                    ? "Con captura"
-                                    : "Sin captura"}
-                                </p>
-                              )}
-                              {a.note && (
-                                <p className="text-amber-200/90 mt-0.5">
-                                  Nota del cliente: "{a.note}"
-                                </p>
-                              )}
-                            </div>
+                      state.appointments.map((a) => {
+                        const duplicateRefCount = a.reference
+                          ? state.appointments.filter(
+                              (other) =>
+                                other.id !== a.id &&
+                                other.reference &&
+                                other.reference.trim().toLowerCase() ===
+                                  a.reference.trim().toLowerCase()
+                            ).length
+                          : 0;
 
-                            <div className="flex flex-wrap gap-1.5">
-                              <button
-                                disabled={isConfirmBlocked}
-                                onClick={() =>
-                                  updateAppointmentStatus(a.id, "completada")
-                                }
-                                className={`px-3 py-1.5 rounded-full border font-semibold ${
-                                  isConfirmBlocked
-                                    ? "bg-white/5 text-zinc-500 border-white/10 cursor-not-allowed"
-                                    : "bg-emerald-500/25 text-emerald-200 border-emerald-400/40"
-                                }`}
-                              >
-                                Confirmar cita
-                              </button>
-                              <button
-                                onClick={() =>
-                                  updateAppointmentStatus(a.id, "fiado")
-                                }
-                                className="px-3 py-1.5 rounded-full bg-amber-500/25 text-amber-200 border border-amber-400/40 font-semibold"
-                              >
-                                Fiado
-                              </button>
-                              <button
-                                onClick={() =>
-                                  updateAppointmentStatus(a.id, "cancelada")
-                                }
-                                className="px-3 py-1.5 rounded-full bg-rose-500/25 text-rose-200 border border-rose-400/40 font-semibold"
-                              >
-                                Cancelar
-                              </button>
+                        return (
+                          <div key={a.id} className={`${panelCard} p-4 space-y-2`}>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <p className="font-bold text-white">
+                                  {a.clientName} — {a.serviceName} (${a.priceUSD})
+                                </p>
+                                <p className="text-zinc-300">
+                                  {a.date} • {a.time} •{" "}
+                                  <span
+                                    className={`font-semibold ${palette.accentText}`}
+                                  >
+                                    {a.status}
+                                  </span>
+                                </p>
+                                {a.email && (
+                                  <p className="text-zinc-400 mt-0.5">
+                                    Correo: {a.email}
+                                    {a.phone ? ` • Tel: ${a.phone}` : ""}
+                                  </p>
+                                )}
+                                {a.modelStyle && (
+                                  <p className="text-emerald-300 mt-0.5">
+                                    Modelo solicitado: <b>{a.modelStyle}</b>
+                                  </p>
+                                )}
+                                {a.reference && (
+                                  <p className="text-zinc-200 mt-0.5">
+                                    Ref: <b>{a.reference}</b> • Cédula:{" "}
+                                    <b>{a.cedula}</b> • {a.paymentChannel} •{" "}
+                                    {a.hasReceipt
+                                      ? "Con captura"
+                                      : "Sin captura"}
+                                  </p>
+                                )}
+                                {duplicateRefCount > 0 && (
+                                  <p className="text-rose-300 text-[11px] font-semibold mt-0.5">
+                                    ⚠ Referencia repetida en {duplicateRefCount}{" "}
+                                    cita(s) más. Verifica antes de confirmar.
+                                  </p>
+                                )}
+                                {a.note && (
+                                  <p className="text-amber-200/90 mt-0.5">
+                                    Nota del cliente: "{a.note}"
+                                  </p>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap gap-1.5">
+                                <button
+                                  disabled={isConfirmBlocked}
+                                  onClick={() =>
+                                    updateAppointmentStatus(a.id, "completada")
+                                  }
+                                  className={`px-3 py-1.5 rounded-full border font-semibold ${
+                                    isConfirmBlocked
+                                      ? "bg-white/5 text-zinc-500 border-white/10 cursor-not-allowed"
+                                      : "bg-emerald-500/25 text-emerald-200 border-emerald-400/40"
+                                  }`}
+                                >
+                                  Confirmar cita
+                                </button>
+                                <button
+                                  onClick={() =>
+                                    updateAppointmentStatus(a.id, "fiado")
+                                  }
+                                  className="px-3 py-1.5 rounded-full bg-amber-500/25 text-amber-200 border border-amber-400/40 font-semibold"
+                                >
+                                  Fiado
+                                </button>
+                                <button
+                                  onClick={() =>
+                                    updateAppointmentStatus(a.id, "cancelada")
+                                  }
+                                  className="px-3 py-1.5 rounded-full bg-rose-500/25 text-rose-200 border border-rose-400/40 font-semibold"
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
 
@@ -4159,9 +4270,10 @@ export default function App() {
           )
         ) : (
           <>
-            {/* PASO 1: ENTRADA CON CÉDULA PRIMERO Y REGISTRO SOLO SI ES NUEVA */}
             {navTab === "entrada" && (
-              <section className={`${panelCard} p-6 max-w-md mx-auto space-y-5`}>
+              <section
+                className={`${panelCard} p-6 max-w-md mx-auto space-y-5`}
+              >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] uppercase tracking-[0.22em] text-amber-300 font-semibold">
                     PASO 1 DE 2 • ACCESO POR CÉDULA
@@ -4181,8 +4293,8 @@ export default function App() {
                     </h2>
                   </div>
                   <p className="text-xs text-zinc-300 leading-relaxed">
-                    Escribe tu cédula para entrar directo si ya estás registrado,
-                    o completa tu nombre, celular y correo si es tu primera vez.
+                    Entra directo con tu cédula si ya estás registrado, o usa el
+                    registro nuevo para guardar tus datos desde hoy.
                   </p>
                 </div>
 
@@ -4198,7 +4310,6 @@ export default function App() {
               </section>
             )}
 
-            {/* PASO 2: SERVICIOS Y PUBLICIDADES (SOLO LECTURA Y RESERVA PARA EL CLIENTE) */}
             {navTab === "servicios_promo" && (
               <div className="space-y-5">
                 <section className={`${panelCard} p-4 space-y-3`}>
@@ -4628,7 +4739,9 @@ export default function App() {
                               </p>
                               <p className="text-zinc-300 mt-0.5">{s.desc}</p>
                             </div>
-                            <span className={`font-bold ${palette.accentText} ml-3`}>
+                            <span
+                              className={`font-bold ${palette.accentText} ml-3`}
+                            >
                               ${s.priceUSD}
                             </span>
                           </button>
@@ -4935,7 +5048,9 @@ export default function App() {
                         />
                         <div className="p-3 space-y-1">
                           <p className="text-xs font-bold">{p.name}</p>
-                          <p className={`text-xs font-bold ${palette.accentText}`}>
+                          <p
+                            className={`text-xs font-bold ${palette.accentText}`}
+                          >
                             ${p.priceUSD} • Bs. {toBs(p.priceUSD)}
                           </p>
                         </div>
@@ -5002,21 +5117,57 @@ export default function App() {
                         {activeSession.cedula
                           ? `Cédula: ${activeSession.cedula} • `
                           : ""}
-                        Celular: {activeSession.phone}
+                        Teléfono: {activeSession.phone}
                         {activeSession.email ? ` • ${activeSession.email}` : ""}
                       </p>
                     </div>
+
+                    <div className={`${subCard} p-4 space-y-2`}>
+                      <p className="font-bold text-white">
+                        Mis citas ({myAppointments.length})
+                      </p>
+                      {myAppointments.length === 0 ? (
+                        <p className="text-zinc-400">
+                          Aún no tienes citas registradas con esta cédula.
+                        </p>
+                      ) : (
+                        myAppointments.map((apt) => (
+                          <div
+                            key={apt.id}
+                            className="p-2.5 rounded-xl bg-black/40 border border-white/10 flex items-center justify-between gap-2"
+                          >
+                            <div>
+                              <p className="font-semibold text-white">
+                                {apt.serviceName} — ${apt.priceUSD}
+                              </p>
+                              <p className="text-zinc-400">
+                                {apt.date} • {apt.time}
+                                {apt.reference ? ` • Ref ${apt.reference}` : ""}
+                              </p>
+                            </div>
+                            <span
+                              className={`text-[11px] px-2.5 py-0.5 rounded-full border font-semibold ${palette.badgeSoft}`}
+                            >
+                              {apt.status}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
                     <button
                       onClick={() => {
                         setAuthForm({
-                          cedula: activeSession.cedula || "",
-                          name: activeSession.name || "",
-                          phone: activeSession.phone || "",
-                          email: activeSession.email || "",
+                          cedula: "",
+                          name: "",
+                          phone: "",
+                          email: "",
                           needsRegistration: false,
-                          foundExisting: Boolean(activeSession.cedula),
+                          foundExisting: false,
                         });
+                        setBooking((prev) => ({ ...prev, cedula: "" }));
                         setState((prev) => ({ ...prev, clientSession: null }));
+                        setNavTab("entrada");
                       }}
                       className="px-4 py-2 rounded-full font-semibold bg-white/15 border border-white/20"
                     >
